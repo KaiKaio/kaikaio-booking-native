@@ -98,14 +98,16 @@ function App() {
                   animation: 'slide_from_right',
                 }}
               />
-              <Stack.Screen 
-                name="DebugTools" 
-                component={DebugTools}
-                options={{
-                  headerShown: false,
-                  animation: 'slide_from_right',
-                }}
-              />
+              {__DEV__ && (
+                <Stack.Screen 
+                  name="DebugTools" 
+                  component={DebugTools}
+                  options={{
+                    headerShown: false,
+                    animation: 'slide_from_right',
+                  }}
+                />
+              )}
               <Stack.Screen 
                 name="Personalization" 
                 component={Personalization}

@@ -28,6 +28,11 @@ const DebugTools = () => {
   const [loading, setLoading] = useState(false);
   const [crashLogs, setCrashLogs] = useState<CrashLogEntry[] | null>(null);
 
+  // 生产包兜底：非开发环境直接不渲染
+  if (!__DEV__) {
+    return null;
+  }
+
   const getAllStorage = async () => {
     setLoading(true);
     try {

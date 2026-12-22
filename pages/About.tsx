@@ -33,7 +33,9 @@ const About = () => {
       
       if (newCount >= 5) {
         setClickCount(0);
-        navigation.navigate('DebugTools');
+        if (__DEV__) {
+          navigation.navigate('DebugTools');
+        }
         return;
       }
     }
