@@ -85,7 +85,7 @@ export default async function request(url: string, options: any = {}) {
 
   const fullUrl = url.startsWith('http') ? url : `${BASE_URL}${url}`;
 
-  const timeout = options.timeout || 5000; // 默认超时时间 10 秒
+  const timeout = options.timeout || 10000; // 默认超时时间 10 秒
   const controller = new AbortController();
   finalOptions.signal = controller.signal;
   let timeoutId: NodeJS.Timeout | number | undefined;
