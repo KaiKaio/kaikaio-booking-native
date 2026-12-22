@@ -96,7 +96,7 @@ const Main = () => {
         clearDetectedBill();
       },
       onConfirm: () => {
-        console.log('[Main] 记一笔 clicked, navigate to List, autoBill =', detectedBill.amount);
+        console.log('[Main] 记一笔 clicked, navigate to List');
         closeBillDialog();
         // 序列化后导航，避免把 Date 等不可序列化对象塞进导航参数（会触发 non-serializable 警告）
         const autoBill = {

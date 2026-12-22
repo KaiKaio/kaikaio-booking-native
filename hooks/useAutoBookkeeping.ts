@@ -236,7 +236,7 @@ export function useAutoBookkeeping() {
 
   // 处理支付通知事件（Android 通知监听）：拼接来源前缀后走同一套解析/去重链路
   const handlePaymentNotification = async (event: PaymentNotificationEvent) => {
-    console.log('[AutoBookkeeping] payment event received', event.source, event.title, event.text);
+    console.log('[AutoBookkeeping] payment event received', event.source);
 
     // 是否真正进入了处理链路：只有处理过才回执给原生，未开启开关的事件留在缓冲里等下次补
     let delivered = false;
@@ -266,7 +266,7 @@ export function useAutoBookkeeping() {
         billParser.parse(content)
       );
       if (!result) {
-        console.log('[AutoBookkeeping] skipped: parse failed', content);
+        console.log('[AutoBookkeeping] skipped: parse failed', eventId);
         return;
       }
 
@@ -278,12 +278,7 @@ export function useAutoBookkeeping() {
         }
       }
 
-      console.log(
-        '[AutoBookkeeping] bill detected, showing dialog',
-        result.amount,
-        result.source,
-        result.date?.toISOString()
-      );
+      console.log('[AutoBookkeeping] bill detected, showing dialog', result.source);
       setDetectedBill(result);
     } catch (e) {
       console.error('[AutoBookkeeping] notification handling failed', e);

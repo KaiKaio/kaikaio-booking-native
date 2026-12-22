@@ -55,11 +55,11 @@ class PaymentNotificationListener : NotificationListenerService() {
     val content = listOf(title, body).filter { it.isNotBlank() }.joinToString("\n")
     // 只关注包含支付语义的通知，过滤聊天/推广等噪音（最终是否记账由 JS 侧解析决定）
     if (!PAYMENT_KEYWORDS.any { content.contains(it) }) {
-      Log.d(TAG, "notification from $source skipped (no payment keyword): $content")
+      Log.d(TAG, "notification from $source skipped (no payment keyword)")
       return
     }
 
-    Log.i(TAG, "payment notification from $source forwarded: $content")
+    Log.i(TAG, "payment notification from $source forwarded")
     PaymentNotificationModule.handlePaymentNotification(
       applicationContext,
       source,

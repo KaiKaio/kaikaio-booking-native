@@ -93,7 +93,7 @@ export default async function request(url: string, options: any = {}) {
     timeoutId = setTimeout(() => {
       controller.abort();
     }, timeout);
-    console.log('Request Start:', fullUrl, finalOptions);
+    console.log('Request Start:', options.method || 'GET', url);
     const response = await fetch(fullUrl, finalOptions);
     clearTimeout(timeoutId);
 
@@ -118,7 +118,7 @@ export default async function request(url: string, options: any = {}) {
             ...defaultHeaders,
             ...(newToken ? { Authorization: newToken } : {}),
           };
-          console.log('Token 已刷新，重试请求:', fullUrl);
+          console.log('Token 已刷新，重试请求:', url);
 
           // 重试请求
           const retryResponse = await fetch(fullUrl, {
@@ -142,7 +142,7 @@ export default async function request(url: string, options: any = {}) {
             }
           } else {
             const data = await retryResponse.json();
-            console.log('Request Success (Retry):', fullUrl, data);
+            console.log('Request Success (Retry):', url, retryResponse.status);
             return data;
           }
         }
@@ -152,15 +152,12 @@ export default async function request(url: string, options: any = {}) {
       let msg = '登录过期，请重新登录'; // 预先构建好默认提示语
       try {
         const errData = await response.json();
-        console.log('Request Error Response 401:', fullUrl, errData);
+        console.log('401 refresh failed:', url, response.status);
         if (errData?.msg) {
           msg = errData.msg;
         }
       } catch (e) {
-        console.log('Request Error Response 401 (Parse Error):', fullUrl, {
-          status: response.status,
-          statusText: response.statusText,
-        });
+        console.log('401 refresh failed (Parse Error):', url, response.status);
       }
 
       // 以下为 401 需要清除本地存储的 Key
@@ -196,17 +193,17 @@ export default async function request(url: string, options: any = {}) {
     if (!response.ok) {
       let msg = '服务器错误';
       try {
-        console.log('Request Error Response:', fullUrl, response);
+        console.log('Request Error Response:', url, response.status);
         const errData = await response.json();
-        console.log('Request Error Data:', fullUrl, errData);
         msg = errData.msg || msg;
+        console.log('Request Error Data:', url, response.status, msg);
       } catch (err: any) {
         console.error(err, '!response.ok')
       }
       throw new Error(msg);
     }
     const data = await response.json();
-    console.log('Request Success:', fullUrl, data);
+    console.log('Request Success:', url);
     return data;
   } catch (err: any) {
     console.error(err, 'Rquest Error')

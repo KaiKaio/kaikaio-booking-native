@@ -480,7 +480,7 @@ const List = () => {
   const autoBillHandledRef = useRef(false);
   useEffect(() => {
     const autoBill = route.params?.autoBill;
-    console.log('[List] autoBill effect, param =', JSON.stringify(autoBill));
+    console.log('[List] autoBill effect triggered');
     if (!autoBill) {
       // 参数被清除，允许下一次自动记账
       autoBillHandledRef.current = false;
