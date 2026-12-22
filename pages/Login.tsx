@@ -29,11 +29,8 @@ import { theme } from '@/theme';
 import { startManualSpan } from '@/utils/perfTracing';
 
 import { RootStackParamList } from '../types/navigation';
-import { BASE_URL } from '@/config';
-
-const LOGIN_URL = `${BASE_URL}/api/user/login`;
-const REGISTER_URL = `${BASE_URL}/api/user/register`;
-const PUBLIC_KEY_URL = `${BASE_URL}/api/user/public_key`;
+import { isServerConfigured } from '@/utils/serverConfig';
+import { SafeAreaView } from 'react-native-safe-area-context';
 
 const Login = () => {
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
@@ -49,32 +46,48 @@ const Login = () => {
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [publicKeyReady, setPublicKeyReady] = useState(false);
+  const [publicKeyError, setPublicKeyError] = useState<string | null>(null);
   const [_publicKeyLoading, setPublicKeyLoading] = useState(true);
 
   const isAccountValid = account.trim().length > 0;
   const isPasswordValid = password.length > 0;
   const isConfirmPasswordValid = !isRegister || password === confirmPassword;
   const isFormValid = isAccountValid && isPasswordValid && isConfirmPasswordValid;
+  const isActionDisabled =
+    !isFormValid || loading || !isServerConfigured() || !!publicKeyError;
 
   useEffect(() => {
     let mounted = true;
 
     const fetchPublicKey = async (retryCount = 0) => {
+      if (!isServerConfigured()) {
+        setPublicKeyReady(false);
+        setPublicKeyError(null);
+        setPublicKeyLoading(false);
+        return;
+      }
       const maxRetries = 3;
       setPublicKeyLoading(true);
       
       try {
-        const res = await request(PUBLIC_KEY_URL, { method: 'GET' });
-        if (res?.data?.publicKey && mounted) {
-          const success = setPublicKey(res.data.publicKey);
+        const res = await request('/api/user/public_key', { method: 'GET', noAuth: true });
+        const pem = res?.data?.publicKey || res?.msg;
+        if (!mounted) return;
+        if (pem) {
+          const success = setPublicKey(pem);
           if (success) {
             setPublicKeyReady(true);
+            setPublicKeyError(null);
             setPublicKeyLoading(false);
           } else {
             throw new Error('公钥解析失败');
           }
-        } else if (mounted) {
-          throw new Error(res?.msg || '未获取到公钥');
+        } else {
+          setPublicKeyReady(false);
+          setPublicKeyError('服务器未正确配置公钥');
+          setPublicKeyLoading(false);
+          Alert.alert('服务器未正确配置公钥', '请检查服务器地址或联系服务器管理员。');
+          return;
         }
       } catch (err) {
         if (!mounted) return;
@@ -134,7 +147,15 @@ const Login = () => {
 
   // 确保公钥可用的辅助函数
   const ensurePublicKey = async (): Promise<boolean> => {
+    if (!isServerConfigured()) {
+      Alert.alert('未配置服务器地址', '请先配置服务器地址');
+      return false;
+    }
     if (publicKeyReady) return true;
+    if (publicKeyError) {
+      Alert.alert('服务器未正确配置公钥', '请检查服务器地址或联系服务器管理员。');
+      return false;
+    }
     
     return new Promise((resolve) => {
       const fetchWithRetry = async (retryCount = 0) => {
@@ -142,18 +163,24 @@ const Login = () => {
         setPublicKeyLoading(true);
         
         try {
-          const res = await request(PUBLIC_KEY_URL, { method: 'GET' });
-          if (res?.data?.publicKey) {
-            const success = setPublicKey(res.data.publicKey);
+          const res = await request('/api/user/public_key', { method: 'GET', noAuth: true });
+          const pem = res?.data?.publicKey || res?.msg;
+          if (pem) {
+            const success = setPublicKey(pem);
             if (success) {
               setPublicKeyReady(true);
+              setPublicKeyError(null);
               setPublicKeyLoading(false);
               resolve(true);
             } else {
               throw new Error('公钥解析失败');
             }
           } else {
-            throw new Error(res?.msg || '未获取到公钥');
+            setPublicKeyReady(false);
+            setPublicKeyError('服务器未正确配置公钥');
+            setPublicKeyLoading(false);
+            Alert.alert('服务器未正确配置公钥', '请检查服务器地址或联系服务器管理员。');
+            resolve(false);
           }
         } catch (err) {
           const errorMsg = err instanceof Error ? err.message : '网络错误';
@@ -214,7 +241,7 @@ const Login = () => {
         msg: string,
         accessToken: string
         refreshToken: string
-      } = await request(LOGIN_URL, {
+      } = await request('/api/user/login', {
         method: 'POST',
         body: JSON.stringify({
           username: account,
@@ -310,7 +337,7 @@ const Login = () => {
         return;
       }
 
-      const res: { data: { user_id: string; msg: string } } = await request(REGISTER_URL, {
+      const res: { data: { user_id: string; msg: string } } = await request('/api/user/register', {
         method: 'POST',
         body: JSON.stringify({
           username: account,
@@ -332,6 +359,7 @@ const Login = () => {
   };
 
   const handleSubmit = () => {
+    if (isActionDisabled) return;
     if (isRegister) {
       handleRegister();
     } else {
@@ -345,11 +373,24 @@ const Login = () => {
   };
 
   return (
-    <KeyboardAvoidingView
-      style={styles.content}
-      behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-      keyboardVerticalOffset={Platform.OS === 'ios' ? 64 : 0}
-    >
+    <SafeAreaView style={styles.safeArea} edges={['top']}>
+      {!isServerConfigured() && (
+        <View style={styles.serverBanner}>
+          <Text style={styles.serverBannerText}>未配置服务器地址</Text>
+          <TouchableOpacity
+            style={styles.serverBannerButton}
+            onPress={() => navigation.navigate('ServerAddress')}
+            activeOpacity={0.7}
+          >
+            <Text style={styles.serverBannerButtonText}>去配置</Text>
+          </TouchableOpacity>
+        </View>
+      )}
+      <KeyboardAvoidingView
+        style={styles.content}
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        keyboardVerticalOffset={Platform.OS === 'ios' ? 64 : 0}
+      >
       <Image
         source={require('../assets/login-title-icon.png')}
         style={styles.logo}
@@ -452,11 +493,15 @@ const Login = () => {
           </TouchableOpacity>
         )}
       
+        {publicKeyError ? (
+          <Text style={styles.publicKeyError}>{publicKeyError}</Text>
+        ) : null}
+
         <TouchableOpacity
-          style={[styles.button, (!isFormValid || loading) && styles.buttonDisabled]}
+          style={[styles.button, isActionDisabled && styles.buttonDisabled]}
           onPress={handleSubmit}
-          activeOpacity={isFormValid && !loading ? 0.7 : 1}
-          disabled={!isFormValid || loading}
+          activeOpacity={isActionDisabled ? 1 : 0.7}
+          disabled={isActionDisabled}
         >
           <Text style={styles.buttonText}>
             {loading 
@@ -475,11 +520,46 @@ const Login = () => {
           </Text>
         </TouchableOpacity>
       </View>
-    </KeyboardAvoidingView>
+      </KeyboardAvoidingView>
+    </SafeAreaView>
   );
 };
 
 const styles = StyleSheet.create({
+  safeArea: {
+    flex: 1,
+    backgroundColor: theme.colors.background.default,
+  },
+  serverBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: theme.colors.status.warning,
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+  },
+  serverBannerText: {
+    fontSize: 14,
+    color: theme.colors.text.inverse,
+    fontWeight: '600',
+  },
+  serverBannerButton: {
+    backgroundColor: theme.colors.background.paper,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 6,
+  },
+  serverBannerButtonText: {
+    fontSize: 13,
+    color: theme.colors.text.primary,
+    fontWeight: '600',
+  },
+  publicKeyError: {
+    fontSize: 13,
+    color: theme.colors.status.error,
+    marginBottom: 12,
+    marginLeft: 4,
+  },
   content: {
     flex: 1,
     alignItems: 'center',

@@ -16,6 +16,7 @@ export type RootStackParamList = {
   CategoryEdit: { type?: '1' | '2' }; // '1': expense, '2': income, optional filter
   CategoryDetails: { type_id: number; type_name: string; pay_type: '1' | '2' };
   About: undefined;
+  ServerAddress: undefined;
   DebugTools: undefined;
   Personalization: undefined;
   RecurringBills: undefined;

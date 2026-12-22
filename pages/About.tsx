@@ -13,6 +13,7 @@ import { RootStackParamList } from '../types/navigation';
 import { theme } from '@/theme';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Constants from 'expo-constants';
+import { getBaseUrlOrNull } from '@/utils/serverConfig';
 
 const About = () => {
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
@@ -21,6 +22,7 @@ const About = () => {
   const timerRef = useRef<NodeJS.Timeout | null>(null);
 
   const version = Constants.expoConfig?.version || '0.5.0';
+  const serverOrigin = getBaseUrlOrNull();
 
   const handleVersionPress = () => {
     const now = Date.now();
@@ -98,6 +100,19 @@ const About = () => {
               <Text style={styles.infoLabel}>构建环境</Text>
               <Text style={styles.infoValue}>{__DEV__ ? '开发环境' : '生产环境'}</Text>
             </View>
+            <TouchableOpacity
+              style={styles.infoRow}
+              onPress={() => navigation.navigate('ServerAddress')}
+              activeOpacity={0.7}
+            >
+              <Text style={styles.infoLabel}>服务器地址</Text>
+              <View style={styles.infoValueRow}>
+                <Text style={styles.infoValue} numberOfLines={1}>
+                  {serverOrigin || '未配置'}
+                </Text>
+                <Icon name="chevron-right" size={20} color={theme.colors.text.placeholder} />
+              </View>
+            </TouchableOpacity>
           </View>
         </View>
 
@@ -194,6 +209,12 @@ const styles = StyleSheet.create({
     fontSize: 15,
     color: theme.colors.text.primary,
     fontWeight: '500',
+  },
+  infoValueRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexShrink: 1,
+    marginLeft: 12,
   },
   footer: {
     alignItems: 'center',

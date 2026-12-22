@@ -8,6 +8,7 @@ import Main from './pages/Main';
 import CategoryEdit from './pages/CategoryEdit';
 import CategoryDetails from './pages/CategoryDetails';
 import About from './pages/About';
+import ServerAddress from './pages/ServerAddress';
 import DebugTools from './pages/DebugTools';
 import Personalization from './pages/Personalization';
 import RecurringBills from './pages/RecurringBills';
@@ -15,6 +16,7 @@ import { NavigationContainer } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { getAuthToken, migrateLegacyAuth } from './utils/authStorage';
+import { loadServerConfig, isServerConfigured } from './utils/serverConfig';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 // 导入公共类型定义
 import { RootStackParamList } from './types/navigation';
@@ -32,7 +34,12 @@ const Stack = createNativeStackNavigator<RootStackParamList>();
 function AuthLoading({ navigation }: { navigation: NativeStackNavigationProp<any> }) {
   React.useEffect(() => {
     const checkToken = async () => {
+      await loadServerConfig();
       await migrateLegacyAuth();
+      if (!isServerConfigured()) {
+        navigation.replace('ServerAddress');
+        return;
+      }
       const token = await getAuthToken();
       if (token) {
         navigation.replace('Main');
@@ -74,6 +81,7 @@ function App() {
               }}
             >
               <Stack.Screen name="AuthLoading" component={AuthLoading} />
+              <Stack.Screen name="ServerAddress" component={ServerAddress} options={{ headerShown: false }} />
               <Stack.Screen name="Login" component={Login} />
               <Stack.Screen name="Main" component={Main} />
               <Stack.Screen 

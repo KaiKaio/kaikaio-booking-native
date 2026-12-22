@@ -1,6 +1,6 @@
 // request.ts
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { BASE_URL } from './config';
+import { getBaseUrl, getBaseUrlOrNull, getApiUrl } from './utils/serverConfig';
 import { resetToLogin } from './utils/navigationRef';
 import {
   CATEGORIES_CACHE_STORAGE_KEY,
@@ -16,7 +16,23 @@ import {
   clearStoredAccount,
 } from './utils/authStorage';
 
-const REFRESH_URL = `${BASE_URL}/api/user/refresh`;
+function extractOrigin(fullUrl: string): string | null {
+  const match = fullUrl.match(/^(https?):\/\/([^/?#]+)/i);
+  if (!match) return null;
+  const scheme = match[1].toLowerCase();
+  let authority = match[2];
+  const atIndex = authority.lastIndexOf('@');
+  if (atIndex !== -1) {
+    authority = authority.slice(atIndex + 1);
+  }
+  authority = authority.toLowerCase();
+  if (scheme === 'http' && authority.endsWith(':80')) {
+    authority = authority.slice(0, -3);
+  } else if (scheme === 'https' && authority.endsWith(':443')) {
+    authority = authority.slice(0, -4);
+  }
+  return `${scheme}://${authority}`;
+}
 
 let isRefreshing = false;
 let refreshPromise: Promise<boolean> | null = null;
@@ -29,6 +45,7 @@ async function refreshAccessToken(): Promise<boolean> {
   isRefreshing = true;
   refreshPromise = (async () => {
     try {
+      const refreshUrl = getApiUrl('/api/user/refresh');
       const refreshToken = await getRefreshToken();
       if (!refreshToken) {
         console.log('没有 refreshToken，无法刷新');
@@ -36,7 +53,7 @@ async function refreshAccessToken(): Promise<boolean> {
       }
 
       console.log('开始刷新 token...');
-      const response = await fetch(REFRESH_URL, {
+      const response = await fetch(refreshUrl, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json'
@@ -72,11 +89,15 @@ async function refreshAccessToken(): Promise<boolean> {
 }
 
 export default async function request(url: string, options: any = {}) {
+  if (!getBaseUrlOrNull()) {
+    throw new Error('SERVER_NOT_CONFIGURED');
+  }
+
   const token = await getAuthToken();
 
   const defaultHeaders = {
     'Content-Type': 'application/json',
-    ...(token ? { Authorization: token } : {}),
+    ...(token && !options.noAuth ? { Authorization: token } : {}),
     ...(options.headers || {}),
   };
   const finalOptions = {
@@ -84,7 +105,16 @@ export default async function request(url: string, options: any = {}) {
     headers: defaultHeaders,
   };
 
-  const fullUrl = url.startsWith('http') ? url : `${BASE_URL}${url}`;
+  let fullUrl: string;
+  if (url.startsWith('http')) {
+    const urlOrigin = extractOrigin(url);
+    if (!urlOrigin || urlOrigin !== getBaseUrl()) {
+      throw new Error('请求地址与当前服务器不一致');
+    }
+    fullUrl = url;
+  } else {
+    fullUrl = getApiUrl(url);
+  }
 
   const timeout = options.timeout || 10000; // 默认超时时间 10 秒
   const controller = new AbortController();
@@ -101,8 +131,8 @@ export default async function request(url: string, options: any = {}) {
     // 处理 401 Token 过期、未授权等
     if (response.status === 401) {
 
-      // 是否为刷新请求标识 - isRefreshRequest
-      const isRefreshRequest = url === REFRESH_URL;
+      // 是否为刷新请求标识 - isRefreshRequest（按 path 比较，不比较完整 URL）
+      const isRefreshRequest = url === '/api/user/refresh';
       
       // 如果不是刷新请求
       if (!isRefreshRequest) {
@@ -114,15 +144,28 @@ export default async function request(url: string, options: any = {}) {
           // 更新本地存储 Token
           const newToken = await getAuthToken();
 
+          // 刷新重试时重新取 token 和 fullUrl
+          let retryFullUrl: string;
+          if (url.startsWith('http')) {
+            const retryOrigin = extractOrigin(url);
+            if (!retryOrigin || retryOrigin !== getBaseUrl()) {
+              throw new Error('请求地址与当前服务器不一致');
+            }
+            retryFullUrl = url;
+          } else {
+            retryFullUrl = getApiUrl(url);
+          }
+
           // 重试构建 - 请求头
           const retryHeaders = {
-            ...defaultHeaders,
-            ...(newToken ? { Authorization: newToken } : {}),
+            'Content-Type': 'application/json',
+            ...(newToken && !options.noAuth ? { Authorization: newToken } : {}),
+            ...(options.headers || {}),
           };
           console.log('Token 已刷新，重试请求:', url);
 
           // 重试请求
-          const retryResponse = await fetch(fullUrl, {
+          const retryResponse = await fetch(retryFullUrl, {
             ...finalOptions,
             headers: retryHeaders,
           });

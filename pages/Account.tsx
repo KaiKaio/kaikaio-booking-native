@@ -13,7 +13,8 @@ import {
   ScrollView,
   RefreshControl,
 } from 'react-native';
-import { BASE_URL } from '@/config';
+import request from '../request';
+import { resolveAssetUrl } from '@/utils/serverConfig';
 import { useNavigation } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { Image } from 'expo-image';
@@ -131,10 +132,10 @@ const Account = () => {
   // 获取公钥用于密码加密
   const fetchPublicKey = async () => {
     try {
-      const response = await fetch(`${BASE_URL}/api/user/public_key`);
-      const data = await response.json();
-      if (data?.msg) {
-        return setPublicKey(data.msg);
+      const res = await request('/api/user/public_key', { method: 'GET', noAuth: true });
+      const pem = res?.data?.publicKey || res?.msg;
+      if (pem) {
+        return setPublicKey(pem);
       }
       return false;
     } catch (error) {
@@ -340,12 +341,13 @@ const Account = () => {
   };
 
   const computedPreviewUri = () => {
-    const joinAvatarUrl = avatarUrl ? `${BASE_URL}${avatarUrl}` : null;
-    const userInfoAvatar = userInfo?.avatar ? `${BASE_URL}${userInfo.avatar}` : null;
+    const joinAvatarUrl = avatarUrl ? resolveAssetUrl(avatarUrl) : null;
+    const userInfoAvatar = resolveAssetUrl(userInfo?.avatar);
 
     return localAvatarUri || joinAvatarUrl || userInfoAvatar;
   };
 
+  const avatarUri = resolveAssetUrl(userInfo?.avatar);
   const avatarInitial = (userInfo?.username?.trim()?.charAt(0) ?? '?').toUpperCase();
 
   if (loading && !refreshing) {
@@ -381,9 +383,9 @@ const Account = () => {
             setAvatarModalVisible(true);
           }}
         >
-          {userInfo?.avatar ? (
+          {avatarUri ? (
             <Image
-              source={{ uri: `${BASE_URL}${userInfo.avatar}` }}
+              source={{ uri: avatarUri }}
               style={styles.avatar}
               contentFit="cover"
               transition={200}

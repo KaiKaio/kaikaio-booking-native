@@ -40,28 +40,40 @@ function findAtsRange(text) {
   return null;
 }
 
-function removeRange(text, range) {
-  let start = range.start;
-  while (start > 0 && (text[start - 1] === ' ' || text[start - 1] === '\t')) {
-    start--;
-  }
-  let end = range.end;
-  if (text[end] === '\r') end++;
-  if (text[end] === '\n') end++;
-  return text.slice(0, start) + text.slice(end);
-}
-
 const existing = findAtsRange(content);
 
 if (isRelease) {
-  // Release/production：直接移除整个 ATS 块，iOS 默认即严格 HTTPS
+  // 自托管 App 需支持用户自填任意地址（含 http）；私人分发不涉及 App Store 审核。
+  // 运行时风险确认由 utils/serverConfig.isInsecureAllowed 负责，这里放开 ATS 保证 Release 可连 http。
+  const releaseAtsConfig = `    <key>NSAppTransportSecurity</key>
+    <dict>
+      <key>NSAllowsArbitraryLoads</key>
+      <true/>
+      <key>NSAllowsLocalNetworking</key>
+      <true/>
+    </dict>`;
+
   if (existing) {
-    content = removeRange(content, existing);
-    fs.writeFileSync(infoPlistPath, content);
-    console.log('已移除 NSAppTransportSecurity（Release 严格 ATS，仅允许 HTTPS）');
+    let start = existing.start;
+    while (start > 0 && (content[start - 1] === ' ' || content[start - 1] === '\t')) {
+      start--;
+    }
+    content = content.slice(0, start) + releaseAtsConfig + content.slice(existing.end);
   } else {
-    console.log('NSAppTransportSecurity 已移除（Release 严格 ATS，仅允许 HTTPS）');
+    const rootCloseIndex = content.lastIndexOf('</dict>');
+    if (rootCloseIndex === -1) {
+      console.error('未找到 Info.plist 根 </dict>，无法写入 ATS 配置');
+      process.exit(1);
+    }
+    const lineStart = content.lastIndexOf('\n', rootCloseIndex) + 1;
+    content =
+      content.slice(0, lineStart) +
+      releaseAtsConfig +
+      '\n' +
+      content.slice(lineStart);
   }
+  fs.writeFileSync(infoPlistPath, content);
+  console.log('已写入 Release ATS 配置（允许用户自填任意地址，含 HTTP）');
   process.exit(0);
 }
 
