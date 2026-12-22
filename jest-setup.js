@@ -151,3 +151,16 @@ jest.mock('@sentry/react-native', () => ({
   startInactiveSpan: () => ({ end: jest.fn(), setAttribute: jest.fn() }),
   setMeasurement: jest.fn(),
 }));
+
+// Mock expo-secure-store（包内无官方 mock，手写内存实现）
+jest.mock('expo-secure-store', () => {
+  const store = new Map();
+  return {
+    getItemAsync: jest.fn(async key => (store.has(key) ? store.get(key) : null)),
+    setItemAsync: jest.fn(async (key, value) => { store.set(key, value); }),
+    deleteItemAsync: jest.fn(async key => { store.delete(key); }),
+    getAllKeysAsync: jest.fn(async () => [...store.keys()]),
+    AVAILABILITY: 1,
+    getItemAvailability: jest.fn(async () => 1),
+  };
+});

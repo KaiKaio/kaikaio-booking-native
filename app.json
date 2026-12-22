@@ -33,7 +33,8 @@
         "project": "react-native"
       }
     ],
-    "./plugins/payment-notification/withPaymentNotification"
+    "./plugins/payment-notification/withPaymentNotification",
+    "expo-secure-store"
   ],
   "ios": {
     "bundleIdentifier": "com.anonymous.kaikaio"

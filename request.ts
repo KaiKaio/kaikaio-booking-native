@@ -3,14 +3,18 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { BASE_URL } from './config';
 import { resetToLogin } from './utils/navigationRef';
 import {
-  TOKEN_STORAGE_KEY,
-  REFRESH_TOKEN_STORAGE_KEY,
   CATEGORIES_CACHE_STORAGE_KEY,
   LAST_SELECTED_DATE_STORAGE_KEY,
   // ACTIVE_ACCOUNT_STORAGE_KEY,
-  USER_CREDENTIALS_STORAGE_KEY,
   BILL_MONTH_CACHE_PREFIX,
 } from './utils/storage';
+import {
+  getAuthToken,
+  getRefreshToken,
+  setAuthToken,
+  clearAuthToken,
+  clearStoredAccount,
+} from './utils/authStorage';
 
 const REFRESH_URL = `${BASE_URL}/api/user/refresh`;
 
@@ -25,7 +29,7 @@ async function refreshAccessToken(): Promise<boolean> {
   isRefreshing = true;
   refreshPromise = (async () => {
     try {
-      const refreshToken = await AsyncStorage.getItem(REFRESH_TOKEN_STORAGE_KEY);
+      const refreshToken = await getRefreshToken();
       if (!refreshToken) {
         console.log('没有 refreshToken，无法刷新');
         return false;
@@ -49,10 +53,7 @@ async function refreshAccessToken(): Promise<boolean> {
 
       const data = await response.json();
       if (data.accessToken) {
-        await AsyncStorage.setItem(TOKEN_STORAGE_KEY, data.accessToken);
-        if (data.refreshToken) {
-          await AsyncStorage.setItem(REFRESH_TOKEN_STORAGE_KEY, data.refreshToken);
-        }
+        await setAuthToken(data.accessToken, data.refreshToken || undefined);
         console.log('token 刷新成功');
         return true;
       }
@@ -71,7 +72,7 @@ async function refreshAccessToken(): Promise<boolean> {
 }
 
 export default async function request(url: string, options: any = {}) {
-  const token = await AsyncStorage.getItem(TOKEN_STORAGE_KEY);
+  const token = await getAuthToken();
 
   const defaultHeaders = {
     'Content-Type': 'application/json',
@@ -111,7 +112,7 @@ export default async function request(url: string, options: any = {}) {
         // 刷新成功
         if (refreshed) {
           // 更新本地存储 Token
-          const newToken = await AsyncStorage.getItem(TOKEN_STORAGE_KEY);
+          const newToken = await getAuthToken();
 
           // 重试构建 - 请求头
           const retryHeaders = {
@@ -161,10 +162,9 @@ export default async function request(url: string, options: any = {}) {
       }
 
       // 以下为 401 需要清除本地存储的 Key
+      await clearAuthToken();
+      await clearStoredAccount();
       const keysToRemove = [
-        TOKEN_STORAGE_KEY,
-        REFRESH_TOKEN_STORAGE_KEY,
-        USER_CREDENTIALS_STORAGE_KEY,
         CATEGORIES_CACHE_STORAGE_KEY,
         LAST_SELECTED_DATE_STORAGE_KEY,
       ];

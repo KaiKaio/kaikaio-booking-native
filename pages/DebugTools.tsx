@@ -19,6 +19,7 @@ import { theme } from '@/theme';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { CrashLogEntry, clearCrashLogs, loadCrashLogs } from '../utils/crashLogger';
 import { getActiveAccount, setAutoBillNotificationEnabled } from '../utils/storage';
+import { getAuthToken } from '../utils/authStorage';
 import { emitMockPaymentNotification } from '../services/paymentNotification';
 
 const DebugTools = () => {
@@ -82,7 +83,7 @@ const DebugTools = () => {
   const getToken = async () => {
     setLoading(true);
     try {
-      const tokenValue = await AsyncStorage.getItem('token');
+      const tokenValue = await getAuthToken();
       setToken(tokenValue);
     } catch (error) {
       Alert.alert('错误', '获取 Token 失败');

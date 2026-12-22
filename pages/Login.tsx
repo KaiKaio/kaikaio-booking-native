@@ -10,15 +10,20 @@ import { useCategory } from '../context/CategoryContext';
 import { useUser } from '../context/UserContext';
 import {
   ACTIVE_ACCOUNT_STORAGE_KEY,
-  TOKEN_STORAGE_KEY,
-  REFRESH_TOKEN_STORAGE_KEY,
-  USER_CREDENTIALS_STORAGE_KEY,
   clearUserLocalData,
   // getActiveAccount,
   // getUserPendingBills,
   // removeUserPendingBills,
   // clearAllUserPendingBills,
 } from '@/utils/storage';
+import {
+  getAuthToken,
+  setAuthToken,
+  clearAuthToken,
+  getStoredAccount,
+  setStoredAccount,
+  clearStoredAccount,
+} from '@/utils/authStorage';
 import Icon from 'react-native-vector-icons/MaterialIcons';
 import { theme } from '@/theme';
 import { startManualSpan } from '@/utils/perfTracing';
@@ -108,14 +113,12 @@ const Login = () => {
     
     fetchPublicKey();
 
-    // Load saved credentials
+    // Load saved account
     const loadCredentials = async () => {
       try {
-        const credentials = await AsyncStorage.getItem(USER_CREDENTIALS_STORAGE_KEY);
-        if (credentials) {
-          const { account: savedAccount, password: savedPassword } = JSON.parse(credentials);
+        const savedAccount = await getStoredAccount();
+        if (savedAccount) {
           setAccount(savedAccount);
-          setPassword(savedPassword);
           setRememberPassword(true);
         }
       } catch (error) {
@@ -220,7 +223,7 @@ const Login = () => {
       });
       if (data.accessToken) {
         const previousAccount = await AsyncStorage.getItem(ACTIVE_ACCOUNT_STORAGE_KEY);
-        const oldToken = await AsyncStorage.getItem(TOKEN_STORAGE_KEY);
+        const oldToken = await getAuthToken();
         const isSwitchingAccount = previousAccount && previousAccount !== account;
         const isFirstLogin = !previousAccount && !!oldToken;
         const shouldClearOldData = isSwitchingAccount || isFirstLogin;
@@ -233,9 +236,9 @@ const Login = () => {
             console.log('旧用户的离线数据已保留,等待其重新登录时自动恢复');
             
             // 只清除认证相关数据,不清除离线账单
+            await clearAuthToken();
+            await clearStoredAccount();
             const keysToRemove = [
-              TOKEN_STORAGE_KEY,
-              USER_CREDENTIALS_STORAGE_KEY,
               ACTIVE_ACCOUNT_STORAGE_KEY,
             ];
             await AsyncStorage.multiRemove(keysToRemove);
@@ -248,17 +251,14 @@ const Login = () => {
           resetCategories();
         }
 
-        await AsyncStorage.setItem(TOKEN_STORAGE_KEY, data.accessToken);
-        if (data.refreshToken) {
-          await AsyncStorage.setItem(REFRESH_TOKEN_STORAGE_KEY, data.refreshToken);
-        }
+        await setAuthToken(data.accessToken, data.refreshToken);
         await AsyncStorage.setItem(ACTIVE_ACCOUNT_STORAGE_KEY, account);
 
-        // Handle Remember Password
+        // Handle Remember Account
         if (rememberPassword) {
-          await AsyncStorage.setItem(USER_CREDENTIALS_STORAGE_KEY, JSON.stringify({ account, password }));
+          await setStoredAccount(account);
         } else {
-          await AsyncStorage.removeItem(USER_CREDENTIALS_STORAGE_KEY);
+          await clearStoredAccount();
         }
 
         await refreshCategories();
@@ -448,7 +448,7 @@ const Login = () => {
               size={24}
               color={theme.colors.primary}
             />
-            <Text style={styles.checkboxLabel}>记住密码</Text>
+            <Text style={styles.checkboxLabel}>记住账号</Text>
           </TouchableOpacity>
         )}
       

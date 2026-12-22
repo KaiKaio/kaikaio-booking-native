@@ -32,6 +32,7 @@ import {
   // clearUserLocalData,
   getActiveAccount
 } from '@/utils/storage';
+import { clearAuthToken, clearStoredAccount } from '@/utils/authStorage';
 import {
   StreakData,
   isMotivationEnabled,
@@ -92,9 +93,9 @@ const Account = () => {
       const currentAccount = await getActiveAccount();
       
       // 清除认证相关数据,但保留当前用户的离线账单
+      await clearAuthToken();
+      await clearStoredAccount();
       const keysToRemove = [
-        'token',
-        'user_credentials',
         'categories_cache',
         'lastSelectedDate',
       ];

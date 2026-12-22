@@ -1,5 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
+// 以下三个 key 仅用于旧数据迁移（authStorage.migrateLegacyAuth），新代码禁止直接读写
 export const TOKEN_STORAGE_KEY = 'token';
 export const REFRESH_TOKEN_STORAGE_KEY = 'refresh_token';
 export const USER_CREDENTIALS_STORAGE_KEY = 'user_credentials';
@@ -107,9 +108,6 @@ export async function clearUserLocalData() {
   );
 
   const fixedKeys = [
-    TOKEN_STORAGE_KEY,
-    REFRESH_TOKEN_STORAGE_KEY,
-    USER_CREDENTIALS_STORAGE_KEY,
     LAST_SELECTED_DATE_STORAGE_KEY,
     PENDING_BILLS_STORAGE_KEY, // 保留旧的兼容,后续会清理
     CATEGORIES_CACHE_STORAGE_KEY,
@@ -117,9 +115,13 @@ export async function clearUserLocalData() {
   ];
 
   const keysToRemove = Array.from(new Set([...fixedKeys, ...dynamicKeys]));
-  if (keysToRemove.length === 0) return;
+  if (keysToRemove.length > 0) {
+    await AsyncStorage.multiRemove(keysToRemove);
+  }
 
-  await AsyncStorage.multiRemove(keysToRemove);
+  const { clearAuthToken, clearStoredAccount } = await import('./authStorage');
+  await clearAuthToken();
+  await clearStoredAccount();
 }
 
 export async function getKeepLastDate(): Promise<boolean> {

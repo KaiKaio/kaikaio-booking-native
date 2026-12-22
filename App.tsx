@@ -14,6 +14,7 @@ import RecurringBills from './pages/RecurringBills';
 import { NavigationContainer } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { getAuthToken, migrateLegacyAuth } from './utils/authStorage';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 // 导入公共类型定义
 import { RootStackParamList } from './types/navigation';
@@ -31,7 +32,8 @@ const Stack = createNativeStackNavigator<RootStackParamList>();
 function AuthLoading({ navigation }: { navigation: NativeStackNavigationProp<any> }) {
   React.useEffect(() => {
     const checkToken = async () => {
-      const token = await AsyncStorage.getItem('token');
+      await migrateLegacyAuth();
+      const token = await getAuthToken();
       if (token) {
         navigation.replace('Main');
       } else {

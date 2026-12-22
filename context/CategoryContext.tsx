@@ -3,7 +3,8 @@ import { Category } from '../types/category';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { LoadingScreen } from '../components/LoadingScreen';
 import { listCategories } from '@/services/category'
-import { CATEGORIES_CACHE_STORAGE_KEY, TOKEN_STORAGE_KEY } from '@/utils/storage';
+import { CATEGORIES_CACHE_STORAGE_KEY } from '@/utils/storage';
+import { getAuthToken } from '@/utils/authStorage';
 
 interface CategoryContextType {
   categories: Category[];
@@ -25,7 +26,7 @@ export const CategoryProvider: React.FC<{ children: ReactNode }> = ({ children }
 
   const refreshCategories = async () => {
     try {
-      const token = await AsyncStorage.getItem(TOKEN_STORAGE_KEY);
+      const token = await getAuthToken();
       if (!token) {
         setCategories(DEFAULT_CATEGORIES);
         setIsReady(true);
@@ -57,7 +58,7 @@ export const CategoryProvider: React.FC<{ children: ReactNode }> = ({ children }
   useEffect(() => {
     const initializeCategories = async () => {
       try {
-        const token = await AsyncStorage.getItem(TOKEN_STORAGE_KEY);
+        const token = await getAuthToken();
         if (!token) {
           setCategories(DEFAULT_CATEGORIES);
           setIsReady(true);

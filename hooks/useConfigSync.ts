@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef } from 'react';
 import { AppState } from 'react-native';
-import AsyncStorage from '@react-native-async-storage/async-storage';
-import { getActiveAccount, TOKEN_STORAGE_KEY } from '../utils/storage';
+import { getActiveAccount } from '../utils/storage';
+import { getAuthToken } from '../utils/authStorage';
 import {
   RecurringBill,
   loadRecurringBills,
@@ -95,7 +95,7 @@ async function runSyncOnce(): Promise<boolean> {
   if (!account) return true;
 
   // 未登录（token 已被清除）时跳过，避免发出必然 401 的请求
-  const token = await AsyncStorage.getItem(TOKEN_STORAGE_KEY);
+  const token = await getAuthToken();
   if (!token) return true;
 
   const sinceBeforePull = await loadSyncSince(account);

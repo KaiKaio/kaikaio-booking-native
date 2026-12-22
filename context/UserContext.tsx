@@ -1,8 +1,7 @@
 import React, { createContext, useContext, useState, ReactNode, useEffect } from 'react';
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Sentry from '@sentry/react-native';
 import { getUserInfo, UserInfo } from '../services/user';
-import { TOKEN_STORAGE_KEY } from '@/utils/storage';
+import { getAuthToken } from '@/utils/authStorage';
 
 interface UserContextType {
   userInfo: UserInfo | null;
@@ -45,7 +44,7 @@ export const UserProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
 
   useEffect(() => {
     const initializeUser = async () => {
-      const token = await AsyncStorage.getItem(TOKEN_STORAGE_KEY);
+      const token = await getAuthToken();
       if (!token) {
         setLoading(false);
         setUserInfo(null);
