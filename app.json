@@ -21,7 +21,6 @@
       "expo-build-properties",
       {
         "android": {
-          "usesCleartextTraffic": true,
           "targetSdkVersion": 35
         }
       }

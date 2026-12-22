@@ -120,6 +120,10 @@ Release 构建使用独立的 `release` signingConfig，签名信息全部从 Gr
 2. keystore 文件放本地或 CI secret，不要提交（`*.keystore` 已忽略，`debug.keystore` 除外）；CI 也可用 `ORG_GRADLE_PROJECT_RELEASE_*` 环境变量或 `-PRELEASE_STORE_FILE=...` 注入；
 3. `versionCode` 读取 `RELEASE_VERSION_CODE`（未设置时回退为 `1`）。每次发布构建前手动 +1，例如 `./gradlew assembleRelease -PRELEASE_VERSION_CODE=12`；若后续改用 EAS 构建，可在 `eas.json` 中配置 `autoIncrement`。缺少 `RELEASE_STORE_FILE` 时 release 构建会直接失败，debug 构建仍使用 `signingConfigs.debug`，不受影响。
 
+### 网络 / HTTPS
+
+Release 构建一律强制 HTTPS：JS 启动时若 `EXPO_PUBLIC_API_BASE_URL` 为空或为 `http://` 会直接抛错，Android 不再开启全局明文流量，iOS Release 使用默认严格 ATS。API 28+ 的 Android 设备在本地 dev 若需访问 `http://` 接口，需自行添加 network security config。
+
 ## 🤝 贡献指南 (Contributing)
 
 非常欢迎您参与项目贡献！请遵循以下步骤：
