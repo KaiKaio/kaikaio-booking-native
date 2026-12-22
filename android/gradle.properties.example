@@ -1,0 +1,18 @@
+# Android release 签名 / versionCode 注入模板
+#
+# 重要：android/gradle.properties 是 expo prebuild 已跟踪的模板文件，不能塞真实密钥。
+# 请把下面这些属性放到「用户级」Gradle 配置（不入库）：
+#   Windows: C:\Users\<you>\.gradle\gradle.properties
+#   macOS:   ~/.gradle/gradle.properties
+# 或 CI 用环境变量注入（Gradle 原生支持 ORG_GRADLE_PROJECT_<NAME>）：
+#   ORG_GRADLE_PROJECT_RELEASE_STORE_FILE=...
+# 也可临时用 -P 传入：./gradlew assembleRelease -PRELEASE_STORE_FILE=... -PRELEASE_VERSION_CODE=12
+#
+# 路径相对 android/app 目录解析（例如 ../keystore/release.jks -> android/keystore/release.jks）
+
+RELEASE_STORE_FILE=../keystore/release.jks
+RELEASE_STORE_PASSWORD=xxx
+RELEASE_KEY_ALIAS=xxx
+RELEASE_KEY_PASSWORD=xxx
+# 每次发布构建前手动 +1（上次的值 + 1）
+RELEASE_VERSION_CODE=2

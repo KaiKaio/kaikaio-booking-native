@@ -94,7 +94,12 @@ android {
         applicationId 'com.anonymous.kaikaio'
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 1
+        // Release versionCode comes from `RELEASE_VERSION_CODE` (gradle property from
+        // android/gradle.properties or -PRELEASE_VERSION_CODE=...). Falls back to 1.
+        // CI must bump it on every release: RELEASE_VERSION_CODE = previous + 1.
+        // For local Gradle builds this property is the source of truth; EAS builds
+        // would use `autoIncrement` in eas.json instead (see README).
+        versionCode Integer.parseInt((findProperty('RELEASE_VERSION_CODE') ?: '1').toString())
         versionName "0.7.3"
 
         buildConfigField "String", "REACT_NATIVE_RELEASE_LEVEL", "\"${findProperty('reactNativeReleaseLevel') ?: 'stable'}\""
@@ -106,6 +111,20 @@ android {
             keyAlias 'androiddebugkey'
             keyPassword 'android'
         }
+        // Release signing material is injected via gradle properties
+        // (local android/gradle.properties, which is git-ignored, or CI env/CLI -P flags).
+        // See android/gradle.properties.example.
+        release {
+            def releaseStoreFile = findProperty('RELEASE_STORE_FILE')
+            if (releaseStoreFile) {
+                storeFile file(releaseStoreFile.toString())
+                storePassword (findProperty('RELEASE_STORE_PASSWORD') ?: '').toString()
+                keyAlias (findProperty('RELEASE_KEY_ALIAS') ?: '').toString()
+                keyPassword (findProperty('RELEASE_KEY_PASSWORD') ?: '').toString()
+            } else {
+                println 'WARN: RELEASE_STORE_FILE not set, release build will fail'
+            }
+        }
     }
     buildTypes {
         debug {
@@ -114,7 +133,7 @@ android {
         release {
             // Caution! In production, you need to generate your own keystore file.
             // see https://reactnative.dev/docs/signed-apk-android.
-            signingConfig signingConfigs.debug
+            signingConfig signingConfigs.release
             def enableShrinkResources = findProperty('android.enableShrinkResourcesInReleaseBuilds') ?: 'false'
             shrinkResources enableShrinkResources.toBoolean()
             minifyEnabled enableMinifyInReleaseBuilds
@@ -131,6 +150,24 @@ android {
     }
     androidResources {
         ignoreAssetsPattern '!.svn:!.git:!.ds_store:!*.scc:!CVS:!thumbs.db:!picasa.ini:!*~'
+    }
+}
+
+// Fail fast on release builds when release signing properties are missing.
+gradle.taskGraph.whenReady { graph ->
+    def hasReleaseTask = graph.allTasks.any { task ->
+        task.path.startsWith(':app:') && task.name.toLowerCase().contains('release')
+    }
+    if (!hasReleaseTask) {
+        return
+    }
+    def releaseStoreFile = findProperty('RELEASE_STORE_FILE')
+    if (!releaseStoreFile) {
+        throw new GradleException('RELEASE_STORE_FILE is required for release builds')
+    }
+    def keystorePath = releaseStoreFile.toString()
+    if (!file(keystorePath).exists()) {
+        throw new GradleException("RELEASE_STORE_FILE points to a missing file: ${keystorePath}")
     }
 }
 

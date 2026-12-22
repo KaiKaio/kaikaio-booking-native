@@ -112,6 +112,14 @@ npm run build:android
 # 生成的 APK 位于: android/app/build/outputs/apk/release/
 ```
 
+#### Android release 签名与 versionCode
+
+Release 构建使用独立的 `release` signingConfig，签名信息全部从 Gradle properties 读取，不入库：
+
+1. 参考 `android/gradle.properties.example`，把签名属性填到**用户级** Gradle 配置（`~/.gradle/gradle.properties`，不入库；注意 `android/gradle.properties` 是 prebuild 已跟踪文件，不能塞密钥）；
+2. keystore 文件放本地或 CI secret，不要提交（`*.keystore` 已忽略，`debug.keystore` 除外）；CI 也可用 `ORG_GRADLE_PROJECT_RELEASE_*` 环境变量或 `-PRELEASE_STORE_FILE=...` 注入；
+3. `versionCode` 读取 `RELEASE_VERSION_CODE`（未设置时回退为 `1`）。每次发布构建前手动 +1，例如 `./gradlew assembleRelease -PRELEASE_VERSION_CODE=12`；若后续改用 EAS 构建，可在 `eas.json` 中配置 `autoIncrement`。缺少 `RELEASE_STORE_FILE` 时 release 构建会直接失败，debug 构建仍使用 `signingConfigs.debug`，不受影响。
+
 ## 🤝 贡献指南 (Contributing)
 
 非常欢迎您参与项目贡献！请遵循以下步骤：
