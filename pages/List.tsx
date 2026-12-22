@@ -17,10 +17,14 @@ import { useCategory } from '../context/CategoryContext';
 import { theme } from '@/theme';
 import { MainTabParamList } from '../types/navigation';
 import { 
-  getUserPendingBills,
-  saveUserPendingBills,
   getActiveAccount,
 } from '@/utils/storage';
+import {
+  enqueuePendingBill,
+  removePendingBill,
+  updatePendingBillStatus,
+  getPendingBills,
+} from '@/utils/pendingBillQueue';
 import {
   BillTemplate,
   loadTemplates,
@@ -195,82 +199,6 @@ const List = () => {
       .filter(group => group.items.length > 0);
   }, [orderBy, selectedTypeId]);
 
-  // 加载待同步账单列表(用户隔离)
-  const loadPendingBillsFromStorage = useCallback(async (): Promise<SubItem[]> => {
-    try {
-      const account = await getActiveAccount();
-      if (!account) return [];
-      
-      const pendingBills = await getUserPendingBills(account);
-      return Array.isArray(pendingBills) ? pendingBills : [];
-    } catch (error) {
-      console.error('Failed to load pending bills', error);
-      return [];
-    }
-  }, []);
-
-  const savePendingBillsToStorage = useCallback(async (pendingBills: SubItem[]) => {
-    try {
-      const account = await getActiveAccount();
-      if (!account) {
-        console.warn('No active account, cannot save pending bills');
-        return;
-      }
-
-      await saveUserPendingBills(account, pendingBills);
-    } catch (error) {
-      console.error('Failed to save pending bills', error);
-    }
-  }, []);
-
-  // 本地乐观数据删除时：从待同步列表移除
-  const removePendingBillFromStorage = useCallback(async (localId: string) => {
-    const pendingBills = await loadPendingBillsFromStorage();
-    const nextPendingBills = pendingBills.filter(item => item.localId !== localId);
-    await savePendingBillsToStorage(nextPendingBills);
-  }, [loadPendingBillsFromStorage, savePendingBillsToStorage]);
-
-  // 新增/更新待同步账单到 Storage
-  const upsertPendingBillToStorage = useCallback(async (bill: SubItem) => {
-    // 只有本地账单才需要处理
-    if (!bill.localId) return;
-
-    // 已取消的本地条目不应写回待同步队列
-    if (cancelledLocalIdsRef.current.has(bill.localId)) return;
-
-    // 先加载当前待同步账单列表，过滤掉当前账单（如果已存在）
-    const pendingBills = await loadPendingBillsFromStorage();
-
-    // 如果当前账单的 syncStatus 是 syncing 或 failed，说明是新增或更新操作，需要保留在列表中；如果是 synced，则说明已成功同步，需要从列表中移除
-    const nextPendingBills = pendingBills.filter(item => item.localId !== bill.localId);
-
-    // 如果是新增或更新操作，才将账单添加到列表中；如果是 synced，则不添加（相当于删除）
-    if (bill.syncStatus === 'failed' || bill.syncStatus === 'syncing') {
-      if (cancelledLocalIdsRef.current.has(bill.localId)) return;
-      nextPendingBills.unshift(bill);
-    }
-
-    // 保存更新后的列表到 Storage
-    await savePendingBillsToStorage(nextPendingBills);
-  }, [loadPendingBillsFromStorage, savePendingBillsToStorage]);
-
-  const updatePendingBillStatusInStorage = useCallback(async (localId: string, status: SyncStatus) => {
-    const pendingBills = await loadPendingBillsFromStorage();
-    const targetIndex = pendingBills.findIndex(item => item.localId === localId);
-    if (targetIndex < 0) return;
-
-    if (status === 'synced') {
-      pendingBills.splice(targetIndex, 1);
-    } else {
-      pendingBills[targetIndex] = {
-        ...pendingBills[targetIndex],
-        syncStatus: status
-      };
-    }
-
-    await savePendingBillsToStorage(pendingBills);
-  }, [loadPendingBillsFromStorage, savePendingBillsToStorage]);
-
   const mergePendingBills = useCallback((serverData: DailyBillGroup[], pendingBills: SubItem[]) => {
     if (!currentDate || pendingBills.length === 0) {
       return serverData;
@@ -370,7 +298,8 @@ const List = () => {
     try {
       // 子 span：本地缓存读取（待同步账单 + 月份缓存）
       const cacheRead = await traceAsync('bill.load.cache', 'read local cache', async () => {
-        const pending = await loadPendingBillsFromStorage();
+        const account = await getActiveAccount();
+        const pending = account ? await getPendingBills(account) : [];
         const cached = await loadBillMonthCache(currentDate);
         return { pending, cached };
       });
@@ -467,7 +396,7 @@ const List = () => {
         fetchBills();
       }
     }
-  }, [applyTypeAndOrder, currentDate, loadPendingBillsFromStorage, mergePendingBills, orderBy, selectedTypeId, transformDailyBills]);
+  }, [applyTypeAndOrder, currentDate, mergePendingBills, orderBy, selectedTypeId, transformDailyBills]);
 
   useEffect(() => {
     fetchBills();
@@ -790,11 +719,14 @@ const List = () => {
     });
 
     try {
-      await updatePendingBillStatusInStorage(localId, status);
+      const account = await getActiveAccount();
+      if (account) {
+        await updatePendingBillStatus(account, localId, status);
+      }
     } catch (error) {
       console.error('Failed to update pending bill status', error);
     }
-  }, [updatePendingBillStatusInStorage]);
+  }, []);
 
   // 重试同步
   // 离线/重试账单补同步成功后，同样触发 streak 打卡与预算轻提醒（均幂等/去重）
@@ -869,8 +801,11 @@ const List = () => {
 
   // 重试失败待同步账单
   const retryFailedPendingBills = useCallback(async () => {
+    const account = await getActiveAccount();
+    if (!account) return;
+
     // 从本地加载待同步账单
-    const pendingBills = await loadPendingBillsFromStorage();
+    const pendingBills = await getPendingBills(account);
 
     // 过滤出失败状态账单、有本地ID账单、有重试参数菜单
     const failedBills = pendingBills.filter(item => item.syncStatus === 'failed' && item.localId && item.retryParams);
@@ -930,7 +865,7 @@ const List = () => {
     if (hasSynced) {
       showToast('离线账单已自动同步');
     }
-  }, [buildSubItemFromServer, loadPendingBillsFromStorage, updateLocalBillStatus, upsertLocalDataItem]);
+  }, [buildSubItemFromServer, updateLocalBillStatus, upsertLocalDataItem]);
 
   useEffect(() => {
     retryFailedPendingBills();
@@ -971,7 +906,10 @@ const List = () => {
 
     // 标记取消：避免后续 addBill 回写把它插回列表
     cancelledLocalIdsRef.current.add(localId);
-    await removePendingBillFromStorage(localId);
+    const account = await getActiveAccount();
+    if (account) {
+      await removePendingBill(account, localId);
+    }
 
     const serverId = serverIdByLocalIdRef.current.get(localId);
     serverIdByLocalIdRef.current.delete(localId);
@@ -1015,7 +953,7 @@ const List = () => {
         showToast('撤销失败：云端账单删除出错');
       }
     }
-  }, [recalculateGroup, removePendingBillFromStorage]);
+  }, [recalculateGroup]);
 
   useEffect(() => {
     let timeoutId: NodeJS.Timeout;
@@ -1144,7 +1082,12 @@ const List = () => {
 
       try {
         // 将本地账单保存到 Storage，以便离线时展示和后续重试
-        await upsertPendingBillToStorage(localBill);
+        if (!cancelledLocalIdsRef.current.has(localBill.localId!)) {
+          const account = await getActiveAccount();
+          if (account && !cancelledLocalIdsRef.current.has(localBill.localId!)) {
+            await enqueuePendingBill(account, localBill);
+          }
+        }
       } catch (error) {
         console.error('Failed to persist local bill', error);
       } finally {
@@ -1256,7 +1199,10 @@ const List = () => {
       cancelledLocalIdsRef.current.add(localId);
 
       // 从待同步队列移除
-      await removePendingBillFromStorage(localId);
+      const account = await getActiveAccount();
+      if (account) {
+        await removePendingBill(account, localId);
+      }
 
       // 从当前 UI 列表移除
       setData(prevData => {
@@ -1291,7 +1237,7 @@ const List = () => {
         return nextGroups;
       });
     },
-    [recalculateGroup, removePendingBillFromStorage]
+    [recalculateGroup]
   );
 
   const onRefresh = useCallback(async () => {

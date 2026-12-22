@@ -11,11 +11,8 @@ import {
   saveRecurringBills,
   todayStr,
 } from '../services/recurringBills';
-import {
-  getActiveAccount,
-  getUserPendingBills,
-  saveUserPendingBills,
-} from '../utils/storage';
+import { getActiveAccount } from '../utils/storage';
+import { enqueuePendingBill } from '../utils/pendingBillQueue';
 import { billRefreshBus } from '../utils/refreshBus';
 
 // 待用户确认的周期账单条目（确认模式）
@@ -39,7 +36,7 @@ function advanceBill(bill: RecurringBill, dueDate: string): RecurringBill {
  * 生成一笔周期账单：优先调用 addBill；失败时写入离线待同步队列，
  * 由 List 页的重试逻辑后续补同步（复用现有 addBill 链路）。
  */
-async function generateBill(bill: RecurringBill, dueDate: string): Promise<void> {
+async function generateBill(bill: RecurringBill, dueDate: string, account: string): Promise<void> {
   const params = buildAddBillParams(bill, dueDate);
   const localId = `recurring_${bill.id}_${dueDate}`;
 
@@ -51,10 +48,6 @@ async function generateBill(bill: RecurringBill, dueDate: string): Promise<void>
   } catch (error) {
     console.error('Failed to generate recurring bill, enqueue for retry', error);
 
-    const account = await getActiveAccount();
-    if (!account) return;
-
-    const pending = await getUserPendingBills(account);
     const item = {
       id: -Date.now(),
       type: bill.categoryName,
@@ -65,14 +58,11 @@ async function generateBill(bill: RecurringBill, dueDate: string): Promise<void>
       date: String(params.date),
       payType: bill.type,
       rawAmount: bill.amount,
-      syncStatus: 'failed',
+      syncStatus: 'failed' as const,
       localId,
       retryParams: { ...params, client_local_id: localId },
     };
-    await saveUserPendingBills(account, [
-      item,
-      ...pending.filter(p => p.localId !== localId),
-    ]);
+    await enqueuePendingBill(account, item);
   }
 }
 
@@ -110,7 +100,7 @@ export function useRecurringBillRunner() {
 
         for (const dueDate of dueDates) {
           if (nextBills[i].mode === 'silent') {
-            await generateBill(nextBills[i], dueDate);
+            await generateBill(nextBills[i], dueDate, account);
             silentCount += 1;
           } else {
             confirmItems.push({ bill: nextBills[i], dueDate });
@@ -153,8 +143,11 @@ export function useRecurringBillRunner() {
     setPendingConfirms([]);
     if (items.length === 0) return;
 
+    const account = await getActiveAccount();
+    if (!account) return;
+
     for (const item of items) {
-      await generateBill(item.bill, item.dueDate);
+      await generateBill(item.bill, item.dueDate, account);
     }
     billRefreshBus.notify();
   }, [pendingConfirms]);
