@@ -41,24 +41,6 @@ export interface BillMonthCacheData {
   updatedAt: number;
 }
 
-export const computeSummaryFromDailyBills = (list: DailyBill[]) => {
-  let totalExpense = 0;
-  let totalIncome = 0;
-
-  list.forEach(daily => {
-    daily.bills.forEach(bill => {
-      const amount = parseFloat(bill.amount);
-      if (bill.pay_type === '1') {
-        totalExpense += amount;
-      } else {
-        totalIncome += amount;
-      }
-    });
-  });
-
-  return { totalExpense, totalIncome };
-};
-
 // 保存月度账单到缓存中
 export const saveBillMonthCache = async (
   month: string,

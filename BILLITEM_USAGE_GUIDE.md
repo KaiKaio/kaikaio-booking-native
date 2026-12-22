@@ -27,8 +27,9 @@ export interface BillItemProps {
 
 ## 2. BillItem 调用位置
 
-### 2.1 ListRefactored.tsx（推荐使用）
-**位置**: [pages/ListRefactored.tsx](pages/ListRefactored.tsx) Line 127-136
+### 2.1 ListRefactored.tsx（已废弃删除）
+
+> `pages/ListRefactored.tsx` 与 `stores/billStore.ts` 已废弃删除，以下为历史示例，请参考实际使用的 `pages/List.tsx`。
 
 ```typescript
 const renderBillItem = ({ item }: { item: any }) => (
@@ -127,7 +128,7 @@ export interface BillListResponseData {
 }
 ```
 
-**步骤 2**: 在 billStore.ts 中转换为 BillItem
+**步骤 2**: 原 `billStore.ts` 中的转换逻辑（已废弃删除，仅作历史参考）
 ```typescript
 // transformBillData 函数转换逻辑
 const amount = parseFloat(bill.amount);              // 50.00
@@ -184,7 +185,9 @@ const billItem: BillItem = {
 
 ---
 
-## 4. billStore.ts 相关代码
+## 4. billStore.ts 相关代码（已废弃删除）
+
+> `stores/billStore.ts` 已废弃删除，以下类型与转换函数为历史参考；当前实现见 `pages/List.tsx` 与 `components/BillGroupItem.tsx`。
 
 ### 4.1 BillItem 类型定义
 **位置**: [stores/billStore.ts](stores/billStore.ts) Line 8-21
@@ -268,7 +271,7 @@ export const transformBillData = (
 
 ## 5. 完整使用示例
 
-### 5.1 ListRefactored.tsx 中的完整流程
+### 5.1 ListRefactored.tsx（已废弃删除）中的完整流程
 
 ```typescript
 // 1. 从 Zustand store 获取原始数据
@@ -425,15 +428,14 @@ const transformedData = {
 - **收入/支出的标识**: `payType` 字段（1=支出，2=收入）或 `pay_type` 字段（"1"=支出，"2"=收入）
 - **显示金额的正负**: `amount` 为负数表示支出，正数表示收入
 - **原始金额**: `rawAmount` 始终为正数，不受支出/收入类型影响
-- **数据转换**: 通过 `transformBillData()` 函数完成从 API 数据到 UI 数据的转换
+- **数据转换**: 已废弃的 `transformBillData()` 曾负责从 API 数据到 UI 数据的转换；当前实现内联在 `pages/List.tsx` 的 `transformDailyBills` 中
 
 ---
 
 ## 7. 相关文件快速导航
 
 - [components/BillItem.tsx](components/BillItem.tsx) - 组件定义
-- [stores/billStore.ts](stores/billStore.ts) - 数据转换和状态管理
 - [types/bill.ts](types/bill.ts) - 类型定义
-- [pages/ListRefactored.tsx](pages/ListRefactored.tsx) - 推荐的使用示例
-- [pages/List.tsx](pages/List.tsx) - 备用实现
+- [pages/List.tsx](pages/List.tsx) - 实际使用位置
 - [context/CategoryContext.tsx](context/CategoryContext.tsx) - 类别图标提供者
+- `stores/billStore.ts`、`pages/ListRefactored.tsx` - 已废弃删除

@@ -1,5 +1,7 @@
 # Zustand 状态管理重构方案
 
+> **⚠️ 已废弃**：本方案未落地，`stores/billStore.ts` 与 `pages/ListRefactored.tsx` 已从仓库删除。本文档仅保留作为历史记录，当前列表页状态管理以 `pages/List.tsx` 为准。
+
 ## 📋 概述
 
 本文档说明如何使用 Zustand 重构 Kaikaio 应用的状态管理，解决原有代码中状态混乱的问题。
@@ -22,13 +24,13 @@
 
 ---
 
-## 📁 新增文件
+## 📁 原计划新增文件（均已删除）
 
 ```
 stores/
-└── billStore.ts          # 账单状态管理 Store
+└── billStore.ts          # [已废弃删除] 账单状态管理 Store
 pages/
-└── ListRefactored.tsx    # 重构后的列表页（使用 Zustand）
+└── ListRefactored.tsx    # [已废弃删除] 重构后的列表页（使用 Zustand）
 pages/
 └── List.tsx.backup       # 原有列表页备份
 ```
