@@ -48,6 +48,17 @@ export interface BillData {
   type: '1' | '2'; // '1': expense, '2': income
 }
 
+// 取某类型下按 LRU 的默认分类：类型内最近使用的排前；
+// 该类型无分类时回退到 categories[0]（可能是另一类型，宁缺毋错）
+export function defaultCategoryFor(
+  type: '1' | '2',
+  categories: { id: number; type: '1' | '2' }[],
+  usageMap: Record<number, number>
+): { id: number; type: '1' | '2' } | undefined {
+  const list = categories.filter(c => c.type === type);
+  return sortCategoriesByUsage(list, usageMap)[0] ?? (categories[0] as any);
+}
+
 const BillForm = forwardRef<BillFormRef, BillFormProps>(({ onSubmit, onBatchSubmitted }, ref) => {
   const insets = useSafeAreaInsets();
   const { categories } = useCategory();
@@ -67,10 +78,20 @@ const BillForm = forwardRef<BillFormRef, BillFormProps>(({ onSubmit, onBatchSubm
   // Form State
   const [amountStr, setAmountStr] = useState('0');
   const [category, setCategory] = useState(categories[0]);
+  // 跟踪当前选中分类的 ref，供事件回调用最新值
+  const categoryRef = useRef(category);
+  // 同时更新 state 与 ref
+  const setCategoryBoth = useCallback((c: any) => {
+    categoryRef.current = c;
+    setCategory(c);
+  }, []);
   const [date, setDate] = useState(new Date());
   const [remark, setRemark] = useState('');
   const [showDatePicker, setShowDatePicker] = useState(false);
   const [activeType, setActiveType] = useState<'1' | '2'>('1'); // '1': expense, '2': income
+  const [initialized, setInitialized] = useState(false);   // 当前打开周期内表单是否已初始化
+  const activeTypeRef = useRef(activeType);               // 打开 effect 读取当前类型，避免把 activeType 放进依赖
+  const formDirtyRef = useRef(false);                     // 打开后用户是否改过金额/备注
 
   const [isRemarkInputFocused, setIsRemarkInputFocused] = useState(false);
   
@@ -183,44 +204,65 @@ const BillForm = forwardRef<BillFormRef, BillFormProps>(({ onSubmit, onBatchSubm
     return pages;
   }, [categories, activeType, usageMap]);
 
-  // 按 LRU 选出某类型的默认分类（最近使用过的排前）
-  const pickDefaultCategory = useCallback((type: '1' | '2', map: Record<number, number>) => {
-    const list = categories.filter(c => c.type === type);
-    const sorted = sortCategoriesByUsage(list, map);
-    return sorted[0] || categories[0];
-  }, [categories]);
+  // 切换收支类型：只更新当前分类，金额/备注/日期一律不动
+  const switchType = useCallback((nextType: '1' | '2') => {
+    Keyboard.dismiss();
+    activeTypeRef.current = nextType;
+    setActiveType(nextType);
+    // 只在新类型下更新分类：金额/备注/日期一律不动
+    const cur = categoryRef.current;
+    if (!cur || cur.type !== nextType) {
+      const def = defaultCategoryFor(nextType, categories, usageMap);
+      if (def) setCategoryBoth(def);
+    }
+    formDirtyRef.current = true;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [categories, usageMap]);
   
   const windowWidth = Dimensions.get('window').width;
 
   // Reset form when opening
   useEffect(() => {
-    if (visible) {
-      // 每次打开重置连记批次；编辑账单时不进入连记模式
-      setBatchBills([]);
-      if (editData) setContinuousMode(false);
+    if (!visible) {
+      setInitialized(false);
+      formDirtyRef.current = false;
+      return;
+    }
 
-      const initData = editData || prefillData;
-      if (initData) {
-        setAmountStr(initData.amount.toString());
-        // Find category by ID if possible, otherwise name
-        const cat = categories.find(c => c.id === initData.category || c.name === initData.categoryName) || categories[0];
-        setCategory(cat);
-        setActiveType(cat?.type || initData.type);
-        setDate(new Date(initData.date));
-        setRemark(initData.remark);
-      } else {
-        setAmountStr('0');
-        setRemark('');
+    // 每次打开重置连记批次；编辑账单时不进入连记模式
+    setBatchBills([]);
+    if (editData) setContinuousMode(false);
 
-        // 加载分类使用记录（LRU），默认选中最近使用的分类
-        getCategoryUsageMap()
-          .then(map => {
-            setUsageMap(map);
-            setCategory(pickDefaultCategory(activeType, map));
-          })
-          .catch(() => {
-            setCategory(pickDefaultCategory(activeType, {}));
-          });
+    const currentType = activeTypeRef.current;
+
+    const initData = editData || prefillData;
+    if (initData) {
+      setAmountStr(initData.amount.toString());
+      // Find category by ID if possible, otherwise name
+      const cat = categories.find(c => c.id === initData.category || c.name === initData.categoryName) || categories[0];
+      setCategoryBoth(cat);
+      setActiveType(cat?.type || initData.type);
+      activeTypeRef.current = cat?.type || initData.type;
+      setDate(new Date(initData.date));
+      setRemark(initData.remark);
+      formDirtyRef.current = true;
+      setInitialized(true);
+    } else {
+      setAmountStr('0');
+      setRemark('');
+      setInitialized(true);
+
+      // 加载分类使用记录（LRU），默认选中最近使用的分类
+      getCategoryUsageMap()
+        .then(map => {
+          setUsageMap(map);
+          const def = defaultCategoryFor(currentType, categories, map);
+          if (def) setCategoryBoth(def);
+        })
+        .catch(() => {
+          const def = defaultCategoryFor(currentType, categories, {});
+          if (def) setCategoryBoth(def);
+        });
 
         // Try to load last used date
         const loadDate = async () => {
@@ -277,10 +319,23 @@ const BillForm = forwardRef<BillFormRef, BillFormProps>(({ onSubmit, onBatchSubm
           }
         };
         loadDate();
-      }
-      setShowDatePicker(false);
     }
-  }, [visible, editData, prefillData, categories, activeType, pickDefaultCategory]);
+    setShowDatePicker(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [visible, editData, prefillData]);
+
+  // 分类晚到 / 刷新时的安全补位（只补位、不重置）
+  useEffect(() => {
+    if (!visible || !initialized) return;
+    if (formDirtyRef.current) return; // 用户已在填写，绝不覆盖
+    if (!categories.length) return;
+    // 仅当当前选中分类与 activeType 不一致时才补位（含未选中任何分类的情况）
+    if (!category || category.type !== activeTypeRef.current) {
+      const def = defaultCategoryFor(activeTypeRef.current, categories, usageMap);
+      if (def) setCategoryBoth(def);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [visible, initialized, categories]);
 
   const handleSubmit = () => {
     // 防抖检查：如果正在提交，直接返回（连记模式不受限，支持快速连续录入）
@@ -443,23 +498,13 @@ const BillForm = forwardRef<BillFormRef, BillFormProps>(({ onSubmit, onBatchSubm
             <View style={styles.typeTabContainer}>
               <TouchableOpacity 
                 style={[styles.typeTab, activeType === '1' && styles.typeTabActive]}
-                onPress={() => {
-                  Keyboard.dismiss()
-                  setActiveType('1');
-                  const firstExpense = pickDefaultCategory('1', usageMap);
-                  if (firstExpense) setCategory(firstExpense);
-                }}
+                onPress={() => switchType('1')}
               >
                 <Text style={[styles.typeTabText, activeType === '1' && styles.typeTabTextActive]}>支出</Text>
               </TouchableOpacity>
               <TouchableOpacity 
                 style={[styles.typeTab, activeType === '2' && styles.typeTabActive]}
-                onPress={() => {
-                  Keyboard.dismiss()
-                  setActiveType('2');
-                  const firstIncome = pickDefaultCategory('2', usageMap);
-                  if (firstIncome) setCategory(firstIncome);
-                }}
+                onPress={() => switchType('2')}
               >
                 <Text style={[styles.typeTabText, activeType === '2' && styles.typeTabTextActive]}>收入</Text>
               </TouchableOpacity>
@@ -487,7 +532,7 @@ const BillForm = forwardRef<BillFormRef, BillFormProps>(({ onSubmit, onBatchSubm
                               navigate('CategoryEdit', { type: activeType });
                             }, 300);
                           } else {
-                            setCategory(cat);
+                            setCategoryBoth(cat);
                           }
                         }}
                       >
@@ -543,7 +588,10 @@ const BillForm = forwardRef<BillFormRef, BillFormProps>(({ onSubmit, onBatchSubm
                   placeholder="写点什么..."
                   value={remark}
                   onChangeText={setRemark}
-                  onFocus={() => setIsRemarkInputFocused(true)}
+                  onFocus={() => {
+                    formDirtyRef.current = true;
+                    setIsRemarkInputFocused(true);
+                  }}
                   onBlur={() => setIsRemarkInputFocused(false)}
                   maxLength={50}
                   returnKeyType="done"
@@ -569,7 +617,13 @@ const BillForm = forwardRef<BillFormRef, BillFormProps>(({ onSubmit, onBatchSubm
                 onSwitchToKeypad={() => setShowDatePicker(false)}
               />
             ) : (
-              <Keypad amountStr={amountStr} onChange={setAmountStr} />
+              <Keypad
+                amountStr={amountStr}
+                onChange={(s) => {
+                  formDirtyRef.current = true;
+                  setAmountStr(s);
+                }}
+              />
             )}
           </View>
 
