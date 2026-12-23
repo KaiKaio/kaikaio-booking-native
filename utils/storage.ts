@@ -109,6 +109,7 @@ export async function clearUserLocalData() {
       key.startsWith('config_sync_meta_user:') ||
       key.startsWith('config_sync_tombstones_user:') ||
       key.startsWith('config_sync_dirty_user:') ||
+      key.startsWith('config_sync_dirty_ver_user:') ||
       key.startsWith('offline_ops_user:')
   );
 

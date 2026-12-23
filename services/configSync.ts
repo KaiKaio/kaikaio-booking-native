@@ -87,12 +87,15 @@ const SYNC_SINCE_PREFIX = 'config_sync_since_user';
 const SYNC_META_PREFIX = 'config_sync_meta_user';
 const SYNC_TOMBSTONE_PREFIX = 'config_sync_tombstones_user';
 const SYNC_DIRTY_PREFIX = 'config_sync_dirty_user';
+const SYNC_DIRTY_VERSION_PREFIX = 'config_sync_dirty_ver_user';
 
 export const getConfigSyncSinceKey = (account: string) => `${SYNC_SINCE_PREFIX}:${account}`;
 export const getConfigSyncMetaKey = (account: string) => `${SYNC_META_PREFIX}:${account}`;
 export const getConfigSyncTombstoneKey = (account: string) =>
   `${SYNC_TOMBSTONE_PREFIX}:${account}`;
 export const getConfigSyncDirtyKey = (account: string) => `${SYNC_DIRTY_PREFIX}:${account}`;
+export const getConfigSyncDirtyVersionKey = (account: string) =>
+  `${SYNC_DIRTY_VERSION_PREFIX}:${account}`;
 
 export const getSyncItemKey = (type: SyncConfigType, id: string) => `${type}:${id}`;
 
@@ -165,6 +168,24 @@ export async function setSyncDirty(account: string, dirty: boolean): Promise<voi
   await AsyncStorage.setItem(getConfigSyncDirtyKey(account), String(dirty));
 }
 
+export async function getSyncDirtyVersion(account: string): Promise<number> {
+  try {
+    const raw = await AsyncStorage.getItem(getConfigSyncDirtyVersionKey(account));
+    if (!raw) return 0;
+    const parsed = parseInt(raw, 10);
+    return Number.isNaN(parsed) ? 0 : parsed;
+  } catch (error) {
+    return 0;
+  }
+}
+
+export async function bumpSyncDirtyVersion(account: string): Promise<number> {
+  const current = await getSyncDirtyVersion(account);
+  const next = current + 1;
+  await AsyncStorage.setItem(getConfigSyncDirtyVersionKey(account), String(next));
+  return next;
+}
+
 // ===== 变更总线：配置发生变更时通知同步 Hook =====
 
 type Listener = () => void;
@@ -202,6 +223,7 @@ export async function markConfigChanged(
     meta[getSyncItemKey(type, id)] = Date.now();
     await saveSyncMeta(account, meta);
     await setSyncDirty(account, true);
+    await bumpSyncDirtyVersion(account);
   } catch (error) {
     console.error('markConfigChanged failed', error);
   }
@@ -228,6 +250,7 @@ export async function markConfigRemoved(
       { type, id, updatedAt: Date.now() },
     ]);
     await setSyncDirty(account, true);
+    await bumpSyncDirtyVersion(account);
   } catch (error) {
     console.error('markConfigRemoved failed', error);
   }

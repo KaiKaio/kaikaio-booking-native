@@ -22,6 +22,7 @@ import {
   SyncMetaMap,
   configDirtyBus,
   getSyncItemKey,
+  getSyncDirtyVersion,
   isSyncDirty,
   loadSyncMeta,
   loadSyncSince,
@@ -90,13 +91,13 @@ async function applyPulledItems(
   return nextMeta;
 }
 
-async function runSyncOnce(): Promise<boolean> {
+async function runSyncOnce(): Promise<{ ok: boolean; needResync: boolean }> {
   const account = await getActiveAccount();
-  if (!account) return true;
+  if (!account) return { ok: true, needResync: false };
 
   // 未登录（token 已被清除）时跳过，避免发出必然 401 的请求
   const token = await getAuthToken();
-  if (!token) return true;
+  if (!token) return { ok: true, needResync: false };
 
   const sinceBeforePull = await loadSyncSince(account);
   let meta = await loadSyncMeta(account);
@@ -113,7 +114,10 @@ async function runSyncOnce(): Promise<boolean> {
 
   // 2. 推送：有本地变更，或首次同步（把存量本地配置迁上云端）
   const dirty = await isSyncDirty(account);
-  if (!dirty && sinceBeforePull !== 0) return pulled !== null;
+  if (!dirty && sinceBeforePull !== 0) return { ok: pulled !== null, needResync: false };
+
+  // 记录推送前的变更版本号，用于判断 push 期间是否又产生了新的本地变更
+  const versionBefore = await getSyncDirtyVersion(account);
 
   const now = Date.now();
   const items: SyncItem[] = [];
@@ -163,7 +167,7 @@ async function runSyncOnce(): Promise<boolean> {
   }
 
   const pushed = await traceAsync('config.sync.push', 'push configs', () => pushConfigs(items));
-  if (!pushed) return false; // 推送失败保留脏标记，等待下次触发重试
+  if (!pushed) return { ok: false, needResync: false }; // 推送失败保留脏标记，等待下次触发重试
 
   for (const result of pushed.results || []) {
     if (result.accepted) {
@@ -171,8 +175,34 @@ async function runSyncOnce(): Promise<boolean> {
     }
   }
   await saveSyncMeta(account, meta);
-  await saveTombstones(account, []);
-  await setSyncDirty(account, false);
+
+  // tombstones 只移除本次 push 中已 accepted 的删除条目，
+  // 保留被拒绝的（下次重试）以及 push 期间新产生的墓碑。
+  const acceptedDeletedKeys = new Set<string>();
+  for (const result of pushed.results || []) {
+    if (!result.accepted) continue;
+    const pushedItem = items.find(
+      item => item.type === result.type && item.id === result.id
+    );
+    if (pushedItem?.deleted) {
+      acceptedDeletedKeys.add(getSyncItemKey(result.type, result.id));
+    }
+  }
+  const currentTombstones = await loadTombstones(account);
+  await saveTombstones(
+    account,
+    currentTombstones.filter(
+      tombstone => !acceptedDeletedKeys.has(getSyncItemKey(tombstone.type, tombstone.id))
+    )
+  );
+
+  // 版本未变说明本次 push 覆盖了全部本地变更；版本变化说明 push 期间又有新变更，
+  // 必须保留 dirty，由外层立即补推。
+  const versionAfter = await getSyncDirtyVersion(account);
+  const needResync = versionAfter !== versionBefore;
+  if (!needResync) {
+    await setSyncDirty(account, false);
+  }
   await saveSyncSince(account, pushed.serverTime);
 
   // 存在被服务端拒绝（远端更新）的条目时，再拉一次让远端版本收敛到本地。
@@ -188,7 +218,7 @@ async function runSyncOnce(): Promise<boolean> {
     }
   }
 
-  return pulled !== null;
+  return { ok: pulled !== null, needResync };
 }
 
 /**
@@ -204,19 +234,31 @@ export function useConfigSync() {
   const lastRunAtRef = useRef(0);
   // 连续失败次数（指数退避，防止接口持续失败时的请求风暴）
   const failureCountRef = useRef(0);
+  // 用 ref 持有 triggerSync，避免 doRun 与 triggerSync 之间的循环依赖
+  const triggerSyncRef = useRef<() => void>(() => {});
 
   const doRun = useCallback(async () => {
     if (runningRef.current) return;
     runningRef.current = true;
     lastRunAtRef.current = Date.now();
+    let needResync = false;
     try {
-      const ok = await traceAsync('config.sync', 'config sync', () => runSyncOnce());
-      failureCountRef.current = ok ? 0 : failureCountRef.current + 1;
+      const result = await traceAsync('config.sync', 'config sync', () => runSyncOnce());
+      if (result.ok && result.needResync) {
+        // 推送期间产生的新变更：不计入失败，待 current run 结束后立即补推
+        failureCountRef.current = 0;
+        needResync = true;
+      } else {
+        failureCountRef.current = result.ok ? 0 : failureCountRef.current + 1;
+      }
     } catch (error) {
       console.error('Config sync error', error);
       failureCountRef.current += 1;
     } finally {
       runningRef.current = false;
+    }
+    if (needResync) {
+      triggerSyncRef.current();
     }
   }, []);
 
@@ -242,6 +284,10 @@ export function useConfigSync() {
       }, wait);
     }
   }, [doRun]);
+
+  useEffect(() => {
+    triggerSyncRef.current = triggerSync;
+  }, [triggerSync]);
 
   // 配置变更防抖后同步
   const scheduleSync = useCallback(() => {
