@@ -478,8 +478,15 @@ const List = () => {
       const fallback = list.find(c => c.type === billType);
       const cat = matched || fallback;
 
-      const now = new Date();
-      const dateStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+      // 账单日期优先取通知时间（autoBill.date 是 ISO 字符串，解析后取本地年月日），
+      // 避免 App 被杀后延迟补记把日期记成当天；取不到或非法时回退今天
+      const rawBillDate = autoBill.date;
+      const parsedBillDate = rawBillDate
+        ? new Date(rawBillDate instanceof Date ? rawBillDate.getTime() : String(rawBillDate))
+        : null;
+      const billDate =
+        parsedBillDate && !Number.isNaN(parsedBillDate.getTime()) ? parsedBillDate : new Date();
+      const dateStr = `${billDate.getFullYear()}-${String(billDate.getMonth() + 1).padStart(2, '0')}-${String(billDate.getDate()).padStart(2, '0')}`;
 
       billFormRef.current?.open({
         amount: autoBill.amount,

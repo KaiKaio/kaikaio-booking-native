@@ -32,15 +32,36 @@ const NOTIF_PERM_HINT_DATE_PREFIX = 'notif_perm_hint_date';
 // 若按文案做长期去重，同额的第二笔及之后的支付会被永久静默丢弃。
 // 因此：
 //   1) 事件级 ID = 来源 + 标题 + 正文 + 通知 postTime：实时 emit 与缓冲兜底重复送达同一
-//      条时 ID 完全一致，可靠去重；
-//   2) 文案级短窗口（60s）：兜底防住系统分组通知产生的同文案重复。
-const NOTIF_CONTENT_DEDUP_WINDOW_MS = 60 * 1000;
+//      条时 ID 完全一致，可靠去重；并按账号持久化，进程重启后重复拉取同一事件仍能命中；
+//   2) 文案级短窗口（10s）：仅兜底系统分组通知造成的瞬时重复，不阻挡同额的不同笔支付。
+const NOTIF_CONTENT_DEDUP_WINDOW_MS = 10 * 1000;
 const NOTIF_SEEN_ID_LIMIT = 500;
+// 已处理事件 ID 的持久化 key 前缀（与 inbox 一致，按账号隔离）
+const NOTIF_SEEN_IDS_PREFIX = 'notif_seen_ids';
 
-/** 会话内已处理的通知事件 ID（原生 postTime 参与，进程重启后自然清空） */
+export const getNotifSeenIdsKey = (account: string) => `${NOTIF_SEEN_IDS_PREFIX}:${account}`;
+
+/** 内存热缓存：当前账号已处理的通知事件 ID（启动时从 AsyncStorage 加载，写入时双写） */
 const notifSeenIds = new Set<string>();
-/** 会话内文案 → 最近处理时间（60s 窗口内视为同一条） */
+/** 内存中文案 → 最近处理时间（10s 窗口内视为同一条） */
 const notifContentSeenAt = new Map<string, number>();
+
+// 热缓存当前对应账号 / 已加载账号 / 加载中 Promise，避免同一账号重复读盘
+let notifSeenAccount: string | null = null;
+let notifSeenLoadedAccount: string | null = null;
+let notifSeenLoadPromise: Promise<void> | null = null;
+// 写入/清理串行化，避免多笔通知同时落盘造成旧快照覆盖新快照
+let notifSeenPersistChain: Promise<unknown> = Promise.resolve();
+// reset 代际号：避免 reset 之前发起的异步加载把旧数据回填进内存
+let notifSeenGeneration = 0;
+
+function enqueueNotifSeenPersist(task: () => Promise<void>): void {
+  const run = notifSeenPersistChain.then(task, task);
+  notifSeenPersistChain = run.then(
+    () => undefined,
+    () => undefined
+  );
+}
 
 function trimNotifSeenIds() {
   if (notifSeenIds.size <= NOTIF_SEEN_ID_LIMIT) return;
@@ -57,12 +78,87 @@ function trimNotifContentSeen(now: number) {
   }
 }
 
+/** 把当前账号内存中的已处理事件 ID 落盘（内存热缓存为准，整份快照覆盖写） */
+function persistNotifSeenIds(account: string): void {
+  if (!account) return;
+  const snapshot = [...notifSeenIds];
+  const key = getNotifSeenIdsKey(account);
+  enqueueNotifSeenPersist(async () => {
+    try {
+      await AsyncStorage.setItem(key, JSON.stringify(snapshot));
+    } catch (error) {
+      console.error('Failed to persist notification seen ids', error);
+    }
+  });
+}
+
+/**
+ * 从 AsyncStorage 加载指定账号的已处理事件 ID 到内存热缓存。
+ * 同一账号只加载一次；切换账号时清空旧账号的内存缓存与短窗口状态。
+ */
+export async function loadNotificationDedupState(account: string): Promise<void> {
+  if (!account) return;
+  if (notifSeenLoadedAccount === account) return;
+  if (notifSeenLoadPromise) {
+    try {
+      await notifSeenLoadPromise;
+    } catch (error) {
+      console.error('Failed to await notification seen ids load', error);
+    }
+    if (notifSeenLoadedAccount === account) return;
+  }
+
+  if (notifSeenAccount !== account) {
+    // 切换账号：内存状态不能跨账号复用
+    notifSeenIds.clear();
+    notifContentSeenAt.clear();
+    notifSeenAccount = account;
+    notifSeenLoadedAccount = null;
+  }
+
+  const generation = notifSeenGeneration;
+  const load = (async () => {
+    let stored: string[] = [];
+    let readOk = true;
+    try {
+      const raw = await AsyncStorage.getItem(getNotifSeenIdsKey(account));
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          stored = parsed.filter((id): id is string => typeof id === 'string');
+        }
+      }
+    } catch (error) {
+      // 读取失败时不阻塞通知处理，保留当前内存状态，后续通知再重试加载
+      readOk = false;
+      console.error('Failed to load notification seen ids', error);
+    }
+    if (generation !== notifSeenGeneration) return;
+    if (!readOk) return;
+    for (const id of stored) notifSeenIds.add(id);
+    trimNotifSeenIds();
+    notifSeenLoadedAccount = account;
+  })();
+
+  notifSeenLoadPromise = load;
+  try {
+    await load;
+  } finally {
+    if (notifSeenLoadPromise === load) notifSeenLoadPromise = null;
+  }
+}
+
 /**
  * 判断该通知是否已处理过；未处理过则记录为已处理。
  * @param eventId 事件级唯一 ID
  * @param content 拼好来源前缀的完整文案
+ * @param account 当前账号；传入时把事件 ID 同步落盘，进程重启后仍可去重
  */
-export function markNotificationHandled(eventId: string, content: string): boolean {
+export function markNotificationHandled(
+  eventId: string,
+  content: string,
+  account?: string
+): boolean {
   const now = Date.now();
   if (notifSeenIds.has(eventId)) return true;
   const contentKey = hashText(content);
@@ -73,13 +169,32 @@ export function markNotificationHandled(eventId: string, content: string): boole
   notifContentSeenAt.set(contentKey, now);
   trimNotifSeenIds();
   trimNotifContentSeen(now);
+  // 未显式传 account 时回退到当前热缓存账号（供已加载状态的调用方使用）
+  const persistAccount = account ?? notifSeenLoadedAccount;
+  if (persistAccount) persistNotifSeenIds(persistAccount);
   return false;
 }
 
-/** 【测试用】重置会话内通知去重状态 */
+/** 【测试用】重置通知去重状态（同步清内存，并清理已持久化的事件 ID） */
 export function resetNotificationDedupState(): void {
+  notifSeenGeneration += 1;
   notifSeenIds.clear();
   notifContentSeenAt.clear();
+  notifSeenAccount = null;
+  notifSeenLoadedAccount = null;
+  notifSeenLoadPromise = null;
+  enqueueNotifSeenPersist(async () => {
+    try {
+      const keys = await AsyncStorage.getAllKeys();
+      for (const key of keys) {
+        if (key.startsWith(`${NOTIF_SEEN_IDS_PREFIX}:`)) {
+          await AsyncStorage.removeItem(key);
+        }
+      }
+    } catch (error) {
+      console.error('Failed to clear persisted notification seen ids', error);
+    }
+  });
 }
 
 export const getSeenHashesKey = (account: string) => `${SEEN_HASHES_PREFIX}:${account}`;
@@ -345,6 +460,9 @@ export function useAutoBookkeeping() {
         return;
       }
 
+      // 事件级去重 ID 按账号持久化：处理前先加载到内存热缓存（同账号只读盘一次）
+      await loadNotificationDedupState(account);
+
       const eventId = getPaymentEventId(event);
       const label = event.source === 'Alipay' ? '支付宝' : '微信';
       const content = `【${label}】${[event.title, event.text].filter(Boolean).join('\n')}`;
@@ -362,7 +480,7 @@ export function useAutoBookkeeping() {
         }
 
         // 去重：只针对同一条通知的重复送达（实时事件 + 缓冲兜底），不针对同额的不同笔支付
-        if (markNotificationHandled(eventId, content)) {
+        if (markNotificationHandled(eventId, content, account)) {
           console.log('[AutoBookkeeping] skipped: duplicate notification', eventId);
           // 记录为已忽略，避免重启后重复弹窗；不 ack，保留在原生缓冲
           inbox.push({
@@ -443,6 +561,9 @@ export function useAutoBookkeeping() {
         const enabled = account ? await getAutoBillNotificationEnabled(account) : false;
         // 开关关闭时不去消费缓冲，避免用户关开关期间的通知被读空丢弃
         if (!account || !enabled) return;
+
+        // 启动/回前台预加载已处理事件 ID 热缓存（同账号幂等）
+        await loadNotificationDedupState(account);
 
         const pending = await getPendingPaymentNotifications();
         if (pending.length > 0) {

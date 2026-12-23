@@ -50,34 +50,43 @@ class PaymentNotificationListener : NotificationListenerService() {
 
     val extras: Bundle = sbn.notification?.extras ?: return
     val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim().orEmpty()
-    val body = pickBody(extras)
+    val bodies = pickBodies(extras)
+    if (bodies.isEmpty()) return
 
-    val content = listOf(title, body).filter { it.isNotBlank() }.joinToString("\n")
     // 只关注包含支付语义的通知，过滤聊天/推广等噪音（最终是否记账由 JS 侧解析决定）
-    if (!PAYMENT_KEYWORDS.any { content.contains(it) }) {
+    val matchedBodies = bodies.filter { body ->
+      val content = listOf(title, body).filter { it.isNotBlank() }.joinToString("\n")
+      PAYMENT_KEYWORDS.any { content.contains(it) }
+    }
+    if (matchedBodies.isEmpty()) {
       Log.d(TAG, "notification from $source skipped (no payment keyword)")
       return
     }
 
-    Log.i(TAG, "payment notification from $source forwarded")
-    PaymentNotificationModule.handlePaymentNotification(
-      applicationContext,
-      source,
-      title,
-      body,
-      sbn.postTime
-    )
+    Log.i(TAG, "payment notification from $source forwarded (${matchedBodies.size} bodies)")
+    // 聚合通知可能包含多笔账单：逐条转发为独立事件（各自落盘并生成独立事件 ID），
+    // 避免只取第一条导致其余账单被静默丢弃
+    for (body in matchedBodies) {
+      PaymentNotificationModule.handlePaymentNotification(
+        applicationContext,
+        source,
+        title,
+        body,
+        sbn.postTime
+      )
+    }
   }
 
   /**
-   * 提取通知正文。
+   * 提取通知正文（可能多条）。
    *
    * 支付宝/微信的支付通知正文位置并不固定：单条消息通常在 EXTRA_TEXT，
    * 长文本/换行内容在 EXTRA_BIG_TEXT，多条聚合（如「[2条]微信支付」）只在
    * EXTRA_TEXT_LINES 里，且 EXTRA_TEXT 可能被系统截断成不含金额的摘要。
-   * 这里按「含金额优先、其次更完整」的顺序挑选，避免因取错字段而漏记。
+   * 这里按「含金额优先、其次更长」的顺序收集并去重：聚合通知返回全部含金额
+   * 候选（每条对应一笔，逐条交给 JS 处理），单条通知返回单元素列表。
    */
-  private fun pickBody(extras: Bundle): String {
+  private fun pickBodies(extras: Bundle): List<String> {
     val text = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()
     val bigText = extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()
     val subText = extras.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString()
@@ -94,14 +103,15 @@ class PaymentNotificationListener : NotificationListenerService() {
       .filter { it.isNotBlank() }
       .distinct()
 
-    if (candidates.isEmpty()) return ""
+    if (candidates.isEmpty()) return emptyList()
 
-    // 1) 优先取带金额的候选；多个时取第一个（EXTRA_TEXT 一般是「最新一条」）
+    // 1) 优先返回全部带金额的候选（聚合通知多条分别成单，不再只取 first）
     val withAmount = candidates.filter { AMOUNT_REGEX.containsMatchIn(it) }
-    if (withAmount.isNotEmpty()) return withAmount.first()
+    if (withAmount.isNotEmpty()) return withAmount
 
     // 2) 没有金额时退回最长的候选，交给 JS 解析（可能是无金额的凭证类通知）
-    return candidates.maxByOrNull { it.length } ?: ""
+    val longest = candidates.maxByOrNull { it.length } ?: return emptyList()
+    return listOf(longest)
   }
 
   companion object {
