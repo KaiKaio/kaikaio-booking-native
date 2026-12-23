@@ -603,6 +603,14 @@ const List = () => {
     ]);
   };
 
+  const showToast = useCallback((message: string) => {
+    if (Platform.OS === 'android') {
+      ToastAndroid.show(message, ToastAndroid.SHORT);
+    } else {
+      Alert.alert('提示', message);
+    }
+  }, []);
+
   // 将一笔账单保存为快捷模板
   const saveBillAsTemplate = useCallback(async (billData: BillData) => {
     const account = await getActiveAccount();
@@ -618,7 +626,7 @@ const List = () => {
     });
     await reloadTemplates();
     showToast('已保存为快捷模板');
-  }, [categories, reloadTemplates]);
+  }, [categories, reloadTemplates, showToast]);
 
   const handleEdit = useCallback((id: number) => {
     autoBillEventIdRef.current = undefined;
@@ -848,14 +856,6 @@ const List = () => {
       }
     } catch (error) {
       console.error('Failed to update pending bill status', error);
-    }
-  }, []);
-
-  const showToast = useCallback((message: string) => {
-    if (Platform.OS === 'android') {
-      ToastAndroid.show(message, ToastAndroid.SHORT);
-    } else {
-      Alert.alert('提示', message);
     }
   }, []);
 
