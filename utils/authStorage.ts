@@ -9,38 +9,65 @@ import {
 // SecureStore key
 const AUTH_TOKEN_KEY = 'auth_token';
 const REFRESH_TOKEN_KEY = 'auth_refresh_token';
+const AUTH_TOKEN_PAIR_KEY = 'auth_token_pair';
 const STORED_ACCOUNT_KEY = 'stored_account';
 
-export async function getAuthToken(): Promise<string | null> {
+export async function getAuthTokenPair(): Promise<{ token: string; refreshToken: string | null } | null> {
   try {
-    return await SecureStore.getItemAsync(AUTH_TOKEN_KEY);
+    const raw = await SecureStore.getItemAsync(AUTH_TOKEN_PAIR_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (typeof parsed?.token !== 'string') return null;
+    return {
+      token: parsed.token,
+      refreshToken: typeof parsed.refreshToken === 'string' ? parsed.refreshToken : null,
+    };
   } catch (err) {
-    console.warn('[authStorage] 读取 token 失败', err);
+    console.warn('[authStorage] 读取 token 对失败', err);
     return null;
   }
+}
+
+export async function setAuthTokenPair(
+  token: string,
+  refreshToken?: string | null
+): Promise<void> {
+  await SecureStore.setItemAsync(
+    AUTH_TOKEN_PAIR_KEY,
+    JSON.stringify({ token, refreshToken: refreshToken ?? null })
+  );
+  try {
+    await SecureStore.deleteItemAsync(AUTH_TOKEN_KEY);
+  } catch (err) {
+    console.warn('[authStorage] 清除旧 token key 失败', err);
+  }
+  try {
+    await SecureStore.deleteItemAsync(REFRESH_TOKEN_KEY);
+  } catch (err) {
+    console.warn('[authStorage] 清除旧 refresh token key 失败', err);
+  }
+}
+
+export async function getAuthToken(): Promise<string | null> {
+  const pair = await getAuthTokenPair();
+  return pair?.token ?? null;
 }
 
 export async function setAuthToken(token: string, refreshToken?: string): Promise<void> {
-  try {
-    await SecureStore.setItemAsync(AUTH_TOKEN_KEY, token);
-    if (refreshToken) {
-      await SecureStore.setItemAsync(REFRESH_TOKEN_KEY, refreshToken);
-    }
-  } catch (err) {
-    console.warn('[authStorage] 保存 token 失败', err);
-  }
+  await setAuthTokenPair(token, refreshToken);
 }
 
 export async function getRefreshToken(): Promise<string | null> {
-  try {
-    return await SecureStore.getItemAsync(REFRESH_TOKEN_KEY);
-  } catch (err) {
-    console.warn('[authStorage] 读取 refresh token 失败', err);
-    return null;
-  }
+  const pair = await getAuthTokenPair();
+  return pair?.refreshToken ?? null;
 }
 
 export async function clearAuthToken(): Promise<void> {
+  try {
+    await SecureStore.deleteItemAsync(AUTH_TOKEN_PAIR_KEY);
+  } catch (err) {
+    console.warn('[authStorage] 清除 token 对失败', err);
+  }
   try {
     await SecureStore.deleteItemAsync(AUTH_TOKEN_KEY);
   } catch (err) {
@@ -87,12 +114,9 @@ export async function migrateLegacyAuth(): Promise<void> {
     const legacyToken = await AsyncStorage.getItem(TOKEN_STORAGE_KEY);
     const legacyRefreshToken = await AsyncStorage.getItem(REFRESH_TOKEN_STORAGE_KEY);
     if (legacyToken) {
-      const existingToken = await SecureStore.getItemAsync(AUTH_TOKEN_KEY);
-      if (!existingToken) {
-        await SecureStore.setItemAsync(AUTH_TOKEN_KEY, legacyToken);
-        if (legacyRefreshToken) {
-          await SecureStore.setItemAsync(REFRESH_TOKEN_KEY, legacyRefreshToken);
-        }
+      const existingPair = await SecureStore.getItemAsync(AUTH_TOKEN_PAIR_KEY);
+      if (!existingPair) {
+        await setAuthTokenPair(legacyToken, legacyRefreshToken);
       }
       await AsyncStorage.removeItem(TOKEN_STORAGE_KEY);
       await AsyncStorage.removeItem(REFRESH_TOKEN_STORAGE_KEY);

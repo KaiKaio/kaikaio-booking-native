@@ -11,7 +11,7 @@ import {
 import {
   getAuthToken,
   getRefreshToken,
-  setAuthToken,
+  setAuthTokenPair,
   clearAuthToken,
   clearStoredAccount,
 } from './utils/authStorage';
@@ -34,10 +34,12 @@ function extractOrigin(fullUrl: string): string | null {
   return `${scheme}://${authority}`;
 }
 
-let isRefreshing = false;
-let refreshPromise: Promise<boolean> | null = null;
+const REFRESH_TIMEOUT = 10000;
 
-async function refreshAccessToken(): Promise<boolean> {
+let isRefreshing = false;
+let refreshPromise: Promise<'ok' | 'auth_failed' | 'network_failed'> | null = null;
+
+async function refreshAccessToken(): Promise<'ok' | 'auth_failed' | 'network_failed'> {
   if (isRefreshing && refreshPromise) {
     return refreshPromise;
   }
@@ -49,36 +51,56 @@ async function refreshAccessToken(): Promise<boolean> {
       const refreshToken = await getRefreshToken();
       if (!refreshToken) {
         console.log('没有 refreshToken，无法刷新');
-        return false;
+        return 'auth_failed';
       }
 
       console.log('开始刷新 token...');
-      const response = await fetch(refreshUrl, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json'
-        },
-        body: JSON.stringify({
-          refreshToken
-        })
-      });
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), REFRESH_TIMEOUT);
+      let response: Response;
+      try {
+        response = await fetch(refreshUrl, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json'
+          },
+          body: JSON.stringify({
+            refreshToken
+          }),
+          signal: controller.signal,
+        });
+      } catch (err) {
+        console.error('刷新 token 异常:', err);
+        return 'network_failed';
+      } finally {
+        clearTimeout(timeoutId);
+      }
+
+      if (response.status === 401 || response.status === 403) {
+        console.log('刷新 token 认证失败:', response.status);
+        return 'auth_failed';
+      }
 
       if (!response.ok) {
         console.log('刷新 token 失败:', response.status);
-        return false;
+        return 'network_failed';
       }
 
-      const data = await response.json();
-      if (data.accessToken) {
-        await setAuthToken(data.accessToken, data.refreshToken || undefined);
-        console.log('token 刷新成功');
-        return true;
+      let data: any;
+      try {
+        data = await response.json();
+      } catch (err) {
+        console.error('刷新 token 响应解析失败:', err);
+        return 'network_failed';
       }
 
-      return false;
-    } catch (err) {
-      console.error('刷新 token 异常:', err);
-      return false;
+      if (!data?.accessToken) {
+        return 'auth_failed';
+      }
+
+      await setAuthTokenPair(data.accessToken, data.refreshToken || null);
+      console.log('token 刷新成功');
+      return 'ok';
     } finally {
       isRefreshing = false;
       refreshPromise = null;
@@ -137,10 +159,10 @@ export default async function request(url: string, options: any = {}) {
       // 如果不是刷新请求
       if (!isRefreshRequest) {
         // 尝试刷新 Token
-        const refreshed = await refreshAccessToken();
+        const refreshResult = await refreshAccessToken();
 
         // 刷新成功
-        if (refreshed) {
+        if (refreshResult === 'ok') {
           // 更新本地存储 Token
           const newToken = await getAuthToken();
 
@@ -164,32 +186,48 @@ export default async function request(url: string, options: any = {}) {
           };
           console.log('Token 已刷新，重试请求:', url);
 
-          // 重试请求
-          const retryResponse = await fetch(retryFullUrl, {
-            ...finalOptions,
-            headers: retryHeaders,
-          });
-          
-          // 处理重试结果
-          if (!retryResponse.ok) {
-            if (retryResponse.status === 401) {
-              console.log('重试仍然 401 ');
-            } else {
-              let msg = '服务器错误';
-              try {
-                const errData = await retryResponse.json();
-                msg = errData.msg || msg;
-              } catch (err: any) {
-                console.error(err, 'retry response parse error');
+          // 重试请求 - 使用独立超时
+          const retryController = new AbortController();
+          const retryTimeout = options.timeout || 10000;
+          let retryTimeoutId: NodeJS.Timeout | number | undefined;
+          try {
+            retryTimeoutId = setTimeout(() => {
+              retryController.abort();
+            }, retryTimeout);
+            const retryResponse = await fetch(retryFullUrl, {
+              ...finalOptions,
+              headers: retryHeaders,
+              signal: retryController.signal,
+            });
+            clearTimeout(retryTimeoutId);
+
+            // 处理重试结果
+            if (!retryResponse.ok) {
+              if (retryResponse.status === 401) {
+                console.log('重试仍然 401 ');
+              } else {
+                let msg = '服务器错误';
+                try {
+                  const errData = await retryResponse.json();
+                  msg = errData.msg || msg;
+                } catch (err: any) {
+                  console.error(err, 'retry response parse error');
+                }
+                throw new Error(msg);
               }
-              throw new Error(msg);
+            } else {
+              const data = await retryResponse.json();
+              console.log('Request Success (Retry):', url, retryResponse.status);
+              return data;
             }
-          } else {
-            const data = await retryResponse.json();
-            console.log('Request Success (Retry):', url, retryResponse.status);
-            return data;
+          } finally {
+            if (retryTimeoutId) clearTimeout(retryTimeoutId);
           }
+        } else if (refreshResult === 'network_failed') {
+          // 刷新因网络/超时失败：保留会话，不清理任何本地数据，不跳转登录
+          throw new Error('NETWORK_UNAVAILABLE');
         }
+        // refreshResult === 'auth_failed' 或重试仍 401：走清会话 + 跳登录路径
       }
   
       // 到此处表示 刷新请求也失败 401 了
