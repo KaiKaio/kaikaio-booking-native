@@ -85,6 +85,10 @@ const List = () => {
   const [highlightedLocalId, setHighlightedLocalId] = useState<string | null>(null);
   const flatListRef = useRef<FlatList>(null);
   const needsRefetchRef = useRef(false);
+  // 列表请求序列号：仅最新一次请求允许写入 UI/缓存，避免旧响应覆盖新条件
+  const fetchSeqRef = useRef(0);
+  // 在途请求取消器：新请求发起时取消上一个在途请求
+  const inflightAbortRef = useRef<AbortController | null>(null);
   // localId -> 服务端账单 id（撤销/补偿删除时用于定位服务端账单）
   const serverIdByLocalIdRef = useRef<Map<string, number>>(new Map());
 
@@ -314,8 +318,12 @@ const List = () => {
     // 无currentDate时不发请求，避免重复请求和错误展示；
     if (!currentDate) return;
 
-    // 如果正在加载中，也不发请求，避免重复请求
-    if (loadingRef.current) return;
+    // 新请求发起时取消上一个在途请求，并用序列号保证只有最新请求能写 UI/缓存
+    inflightAbortRef.current?.abort();
+    const controller = new AbortController();
+    inflightAbortRef.current = controller;
+    const seq = ++fetchSeqRef.current;
+    const isStale = () => seq !== fetchSeqRef.current || controller.signal.aborted;
 
     loadingRef.current = true;
     // P0-2 埋点：bill.load 根 span（缓存/网络子 span 见内部），在下方 finally 结束
@@ -371,7 +379,9 @@ const List = () => {
         page_size: 1000,
         orderBy,
         ...(selectedTypeId ? { type_id: selectedTypeId } : {})
-      }));
+      }, controller.signal));
+
+      if (isStale()) return;
 
       if (res.code === 200) {
         const transformedData = transformDailyBills(res.data.list);
@@ -386,6 +396,7 @@ const List = () => {
         finalDataState = mergedData.length === 0 ? 'empty' : 'online';
 
         if (!selectedTypeId) {
+          if (isStale()) return;
           await saveBillMonthCache(currentDate, res.data.list, {
             totalExpense: res.data.totalExpense,
             totalIncome: res.data.totalIncome,
@@ -397,45 +408,61 @@ const List = () => {
         finalDataState = nextData.length === 0 ? 'error' : 'offline-cached';
       }
     } catch (error) {
-      console.error('Fetch error:', error);
+      const isAborted = controller.signal.aborted;
+      const errorMessage = error instanceof Error ? error.message : '';
+      // 被新请求取消（主动 abort 在 request.ts 中会归一化为 REQUEST_TIMEOUT）或已过期：静默结束
+      if (!isStale() && !(errorMessage === 'REQUEST_TIMEOUT' && isAborted)) {
+        console.error('Fetch error:', error);
 
-      // 如果没缓存：只用待同步账单回填 UI（避免空白/报错闪烁）
-      if (!hasCache) {
-        nextData = mergePendingBills([], pendingBills, pendingDeletes);
-        finalDataState = nextData.length > 0 ? 'offline-cached' : 'error';
+        // 如果没缓存：只用待同步账单回填 UI（避免空白/报错闪烁）
+        if (!hasCache) {
+          nextData = mergePendingBills([], pendingBills, pendingDeletes);
+          finalDataState = nextData.length > 0 ? 'offline-cached' : 'error';
+        }
       }
     } finally {
-      // 兜底计算统计（在没拿到 summary 时）
-      if (!nextSummary) {
-        const computed = nextData.reduce(
-          (acc, group) => {
-            acc.totalExpense += group.total;
-            acc.totalIncome += group.income;
-            return acc;
-          },
-          { totalExpense: 0, totalIncome: 0 }
-        );
-        nextSummary = computed;
+      if (inflightAbortRef.current === controller) {
+        inflightAbortRef.current = null;
       }
+      const stale = isStale();
 
-      // 最终只更新一次，避免 UI 频繁跳动
-      setSummary(nextSummary);
-      setData(nextData);
-      setDataState(finalDataState);
+      if (!stale) {
+        // 兜底计算统计（在没拿到 summary 时）
+        if (!nextSummary) {
+          const computed = nextData.reduce(
+            (acc, group) => {
+              acc.totalExpense += group.total;
+              acc.totalIncome += group.income;
+              return acc;
+            },
+            { totalExpense: 0, totalIncome: 0 }
+          );
+          nextSummary = computed;
+        }
 
-      // P0-2 埋点：首屏完成上报（仅首次生效）与 bill.load 根 span 结束
-      reportFirstScreen({ cacheHit: hasCache, items: nextData.length, dataState: finalDataState });
-      loadSpan?.setAttribute('cacheHit', hasCache);
-      loadSpan?.setAttribute('items', nextData.length);
-      loadSpan?.setAttribute('dataState', finalDataState);
+        // 最终只更新一次，避免 UI 频繁跳动
+        setSummary(nextSummary);
+        setData(nextData);
+        setDataState(finalDataState);
+
+        // P0-2 埋点：首屏完成上报（仅首次生效）
+        reportFirstScreen({ cacheHit: hasCache, items: nextData.length, dataState: finalDataState });
+        loadSpan?.setAttribute('cacheHit', hasCache);
+        loadSpan?.setAttribute('items', nextData.length);
+        loadSpan?.setAttribute('dataState', finalDataState);
+      }
+      // bill.load 根 span 无论是否陈旧都要结束，避免泄漏
       loadSpan?.end();
 
-      loadingRef.current = false;
-      setRefreshing(false);
-      
-      if (needsRefetchRef.current) {
-        needsRefetchRef.current = false;
-        fetchBills();
+      // 陈旧请求的 finally 不得改动共享状态，最新请求自己会管
+      if (!stale) {
+        loadingRef.current = false;
+        setRefreshing(false);
+        
+        if (needsRefetchRef.current) {
+          needsRefetchRef.current = false;
+          fetchBills();
+        }
       }
     }
   }, [applyTypeAndOrder, currentDate, mergePendingBills, orderBy, selectedTypeId, transformDailyBills]);
@@ -1496,9 +1523,6 @@ const List = () => {
           <TouchableOpacity 
             style={styles.headerBtn} 
             onPress={() => {
-              if (loadingRef.current) {
-                return;
-              }
               setOrderBy(prev => prev === 'ASC' ? 'DESC' : 'ASC');
             }}
           >

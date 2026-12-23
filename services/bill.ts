@@ -14,7 +14,7 @@ import {
 } from '../types/bill';
 import { getBillMonthCacheKey } from '@/utils/storage';
 
-export const getBillList = async (params: BillParams): Promise<BillListResponse> => {
+export const getBillList = async (params: BillParams, signal?: AbortSignal): Promise<BillListResponse> => {
   // TODO: Replace with actual API base URL if needed
   const queryString = new URLSearchParams({
     start: params.start,
@@ -27,6 +27,7 @@ export const getBillList = async (params: BillParams): Promise<BillListResponse>
 
   return request(`/api/bill/list?${queryString}`, {
     method: 'GET',
+    ...(signal ? { signal } : {}),
   });
 };
 

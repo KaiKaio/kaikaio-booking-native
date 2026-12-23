@@ -140,7 +140,12 @@ export default async function request(url: string, options: any = {}) {
 
   const timeout = options.timeout || 10000; // 默认超时时间 10 秒
   const controller = new AbortController();
-  finalOptions.signal = controller.signal;
+  // 外部可传入 signal 取消在途请求；与内部超时 signal 合并（运行时不支持 AbortSignal.any 时退化为仅内部信号）
+  const abortSignalAny = (AbortSignal as any).any;
+  finalOptions.signal =
+    options.signal && typeof abortSignalAny === 'function'
+      ? abortSignalAny.call(AbortSignal, [options.signal, controller.signal])
+      : controller.signal;
   let timeoutId: NodeJS.Timeout | number | undefined;
   try {
     timeoutId = setTimeout(() => {
