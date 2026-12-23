@@ -1,9 +1,9 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
-import { View, Text, StyleSheet, FlatList, TouchableOpacity, ActivityIndicator, Alert, Platform, ToastAndroid, ScrollView } from 'react-native';
+import { View, Text, StyleSheet, FlatList, TouchableOpacity, ActivityIndicator, Alert, Platform, ToastAndroid, ScrollView, AppState } from 'react-native';
 import Animated, { FadeIn, FadeInDown, FadeOut, FadeOutDown, LinearTransition, useAnimatedStyle, useSharedValue, withSpring } from 'react-native-reanimated';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { useRoute, RouteProp, useNavigation } from '@react-navigation/native';
+import { useRoute, RouteProp, useNavigation, useFocusEffect } from '@react-navigation/native';
 import type { BottomTabNavigationProp } from '@react-navigation/bottom-tabs';
 import MonthYearPicker from '../components/MonthYearPicker';
 import TypePicker from '../components/TypePicker';
@@ -77,6 +77,8 @@ const List = () => {
   }, [currentDate]);
   const [showPicker, setShowPicker] = useState(false);
   const loadingRef = useRef(false);
+  // 防止 AppState 回到前台与 Tab 聚焦同时触发导致并发重放离线队列
+  const syncInFlightRef = useRef(false);
   const [summary, setSummary] = useState({ totalExpense: 0, totalIncome: 0 });
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [dataState, setDataState] = useState<DataState>('online');
@@ -982,18 +984,56 @@ const List = () => {
     }
   }, [performSyncOfflineOps, showToast, updateLocalBillStatus]);
 
-  // 重试失败待同步账单：统一回放离线操作队列
+  // 重试失败待同步账单：统一回放离线操作队列（同一时间仅允许一个，避免并发重放）
   const retryFailedPendingBills = useCallback(async () => {
-    const syncInfo = await performSyncOfflineOps();
-    if (!syncInfo) return;
-    if (syncInfo.result.syncedAdd.length > 0) {
-      showToast('离线账单已自动同步');
+    if (syncInFlightRef.current) return;
+    syncInFlightRef.current = true;
+    try {
+      const syncInfo = await performSyncOfflineOps();
+      if (!syncInfo) return;
+      if (syncInfo.result.syncedAdd.length > 0) {
+        showToast('离线账单已自动同步');
+      }
+    } finally {
+      syncInFlightRef.current = false;
     }
   }, [performSyncOfflineOps, showToast]);
 
   useEffect(() => {
     retryFailedPendingBills();
   }, [currentDate, retryFailedPendingBills]);
+
+  // 回到前台/聚焦重试入口：列表加载中仅标记待刷新后返回，避免请求风暴
+  const triggerRetryWhenIdle = useCallback(() => {
+    if (loadingRef.current) {
+      needsRefetchRef.current = true;
+      return;
+    }
+    retryFailedPendingBills();
+  }, [retryFailedPendingBills]);
+
+  // 用 ref 持有最新回调，保证 AppState 监听只注册一次、Tab 聚焦不会因依赖变化重复触发
+  const triggerRetryWhenIdleRef = useRef(triggerRetryWhenIdle);
+  useEffect(() => {
+    triggerRetryWhenIdleRef.current = triggerRetryWhenIdle;
+  }, [triggerRetryWhenIdle]);
+
+  // App 回到前台时尝试补同步失败/滞留的待同步账单
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', state => {
+      if (state === 'active') {
+        triggerRetryWhenIdleRef.current();
+      }
+    });
+    return () => subscription.remove();
+  }, []);
+
+  // Tab 重新聚焦到本页时尝试补同步失败/滞留的待同步账单
+  useFocusEffect(
+    useCallback(() => {
+      triggerRetryWhenIdleRef.current();
+    }, [])
+  );
 
   // ===== 记账成功轻量 Toast + 撤销 =====
   const [undoToast, setUndoToast] = useState<{
