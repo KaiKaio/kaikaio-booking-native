@@ -12,7 +12,7 @@ import {
   MonthListResponse,
   DailyBill,
 } from '../types/bill';
-import { getBillMonthCacheKey } from '@/utils/storage';
+import { getBillMonthCacheKeyForAccount } from '@/utils/storage';
 
 export const getBillList = async (params: BillParams, signal?: AbortSignal): Promise<BillListResponse> => {
   // TODO: Replace with actual API base URL if needed
@@ -44,11 +44,14 @@ export interface BillMonthCacheData {
 
 // 保存月度账单到缓存中
 export const saveBillMonthCache = async (
+  account: string,
   month: string,
   list: DailyBill[],
   summary: { totalExpense: number; totalIncome: number },
   statistics?: StatisticsResponseData
 ) => {
+  if (!account) return;
+
   const cacheData: BillMonthCacheData = {
     month,
     summary,
@@ -57,11 +60,19 @@ export const saveBillMonthCache = async (
     updatedAt: Date.now(),
   };
 
-  await AsyncStorage.setItem(getBillMonthCacheKey(month), JSON.stringify(cacheData));
+  await AsyncStorage.setItem(
+    getBillMonthCacheKeyForAccount(account, month),
+    JSON.stringify(cacheData)
+  );
 };
 
-export const loadBillMonthCache = async (month: string): Promise<BillMonthCacheData | null> => {
-  const raw = await AsyncStorage.getItem(getBillMonthCacheKey(month));
+export const loadBillMonthCache = async (
+  account: string,
+  month: string
+): Promise<BillMonthCacheData | null> => {
+  if (!account) return null;
+
+  const raw = await AsyncStorage.getItem(getBillMonthCacheKeyForAccount(account, month));
   if (!raw) return null;
 
   try {

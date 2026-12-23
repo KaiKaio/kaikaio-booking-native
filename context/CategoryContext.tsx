@@ -3,7 +3,7 @@ import { Category } from '../types/category';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { LoadingScreen } from '../components/LoadingScreen';
 import { listCategories } from '@/services/category'
-import { CATEGORIES_CACHE_STORAGE_KEY } from '@/utils/storage';
+import { getCategoriesCacheKey, getActiveAccount } from '@/utils/storage';
 import { getAuthToken } from '@/utils/authStorage';
 
 interface CategoryContextType {
@@ -45,8 +45,11 @@ export const CategoryProvider: React.FC<{ children: ReactNode }> = ({ children }
           user_id: item.user_id,
         }));
         setCategories(mappedList);
-        // 缓存到本地存储
-        await AsyncStorage.setItem(CATEGORIES_CACHE_STORAGE_KEY, JSON.stringify(mappedList));
+        // 缓存到本地存储（按账号隔离）
+        const account = await getActiveAccount();
+        if (account) {
+          await AsyncStorage.setItem(getCategoriesCacheKey(account), JSON.stringify(mappedList));
+        }
       }
     } catch (error) {
       console.error('Failed to fetch categories:', error);
@@ -65,8 +68,11 @@ export const CategoryProvider: React.FC<{ children: ReactNode }> = ({ children }
           return;
         }
 
-        // 尝试从缓存读取数据
-        const cachedData = await AsyncStorage.getItem(CATEGORIES_CACHE_STORAGE_KEY);
+        // 尝试从缓存读取数据（按账号隔离，不读遗留全局 key）
+        const account = await getActiveAccount();
+        const cachedData = account
+          ? await AsyncStorage.getItem(getCategoriesCacheKey(account))
+          : null;
         if (cachedData) {
           const parsedCategories = JSON.parse(cachedData);
           setCategories(parsedCategories);

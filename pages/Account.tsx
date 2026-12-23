@@ -31,7 +31,9 @@ import { theme } from '@/theme';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import {
   // clearUserLocalData,
-  getActiveAccount
+  getActiveAccount,
+  clearAllUserBillMonthCaches,
+  clearUserCategoriesCache,
 } from '@/utils/storage';
 import { clearAuthToken, clearStoredAccount } from '@/utils/authStorage';
 import {
@@ -97,20 +99,14 @@ const Account = () => {
       await clearAuthToken();
       await clearStoredAccount();
       const keysToRemove = [
-        'categories_cache',
         'lastSelectedDate',
       ];
 
-      // 清除月度缓存
+      // 清除月度缓存与分类缓存（覆盖遗留全局 key 与账号前缀 key）
       const AsyncStorage = (await import('@react-native-async-storage/async-storage')).default;
-      const allKeys = await AsyncStorage.getAllKeys();
-      const BILL_MONTH_CACHE_PREFIX = 'bills_month_cache_';
-      const monthCacheKeys = allKeys.filter(key =>
-        key.startsWith(BILL_MONTH_CACHE_PREFIX)
-      );
-      keysToRemove.push(...monthCacheKeys);
-
       await AsyncStorage.multiRemove(keysToRemove);
+      await clearAllUserBillMonthCaches();
+      await clearUserCategoriesCache();
 
       // 注意: 不清除 pending_bills_user:{account} 的数据
       // 用户重新登录时会自动恢复

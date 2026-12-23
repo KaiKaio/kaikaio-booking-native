@@ -11,6 +11,8 @@ import { useUser } from '../context/UserContext';
 import {
   ACTIVE_ACCOUNT_STORAGE_KEY,
   clearUserLocalData,
+  clearAllUserBillMonthCaches,
+  clearUserCategoriesCache,
   // getActiveAccount,
   // getUserPendingBills,
   // removeUserPendingBills,
@@ -265,6 +267,8 @@ const Login = () => {
             // 只清除认证相关数据,不清除离线账单
             await clearAuthToken();
             await clearStoredAccount();
+            await clearAllUserBillMonthCaches();
+            await clearUserCategoriesCache();
             const keysToRemove = [
               ACTIVE_ACCOUNT_STORAGE_KEY,
             ];

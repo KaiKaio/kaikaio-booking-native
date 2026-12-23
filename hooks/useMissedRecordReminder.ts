@@ -21,7 +21,7 @@ export async function hasRecordToday(account: string): Promise<boolean> {
   const month = today.slice(0, 7);
 
   try {
-    const cached = await loadBillMonthCache(month);
+    const cached = await loadBillMonthCache(account, month);
     if (cached) {
       const daily = cached.list.find(d => d.date === today);
       if (daily && daily.bills.length > 0) return true;

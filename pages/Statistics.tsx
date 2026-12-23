@@ -98,6 +98,7 @@ const Statistics = () => {
   }, []);
 
   const fetchData = React.useCallback(async (monthToFetch: string, isRefresh = false) => {
+    const account = await getActiveAccount();
     if (isRefresh) {
       setRefreshing(true);
     } else {
@@ -108,7 +109,7 @@ const Statistics = () => {
     let finalDataState: 'online' | 'offline-cached' | 'empty' | 'error' = 'online';
 
     try {
-      const monthCache = await loadBillMonthCache(monthToFetch);
+      const monthCache = account ? await loadBillMonthCache(account, monthToFetch) : null;
       if (monthCache && monthCache.statistics) {
         hasCache = true;
         setData(monthCache.statistics);
@@ -127,13 +128,16 @@ const Statistics = () => {
         finalDataState = res.data.total_data.length === 0 ? 'empty' : 'online';
         
         // 缓存统计数据
-        const currentCache = await loadBillMonthCache(monthToFetch);
-        await saveBillMonthCache(
-          monthToFetch,
-          currentCache?.list || [],
-          currentCache?.summary || { totalExpense: 0, totalIncome: 0 },
-          res.data
-        );
+        if (account) {
+          const currentCache = await loadBillMonthCache(account, monthToFetch);
+          await saveBillMonthCache(
+            account,
+            monthToFetch,
+            currentCache?.list || [],
+            currentCache?.summary || { totalExpense: 0, totalIncome: 0 },
+            res.data
+          );
+        }
       } else if (!hasCache) {
         finalDataState = 'error';
       }

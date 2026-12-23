@@ -3,10 +3,10 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { getBaseUrl, getBaseUrlOrNull, getApiUrl } from './utils/serverConfig';
 import { resetToLogin } from './utils/navigationRef';
 import {
-  CATEGORIES_CACHE_STORAGE_KEY,
   LAST_SELECTED_DATE_STORAGE_KEY,
   // ACTIVE_ACCOUNT_STORAGE_KEY,
   BILL_MONTH_CACHE_PREFIX,
+  clearUserCategoriesCache,
 } from './utils/storage';
 import {
   getAuthToken,
@@ -250,8 +250,8 @@ export default async function request(url: string, options: any = {}) {
       // 以下为 401 需要清除本地存储的 Key
       await clearAuthToken();
       await clearStoredAccount();
+      await clearUserCategoriesCache();
       const keysToRemove = [
-        CATEGORIES_CACHE_STORAGE_KEY,
         LAST_SELECTED_DATE_STORAGE_KEY,
       ];
 

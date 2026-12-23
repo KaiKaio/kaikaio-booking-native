@@ -344,12 +344,12 @@ const List = () => {
     let nextSummary: { totalExpense: number; totalIncome: number } | null = null;
 
     try {
+      const account = await getActiveAccount();
       // 子 span：本地缓存读取（待同步账单 + 待同步删除 + 月份缓存）
       const cacheRead = await traceAsync('bill.load.cache', 'read local cache', async () => {
-        const account = await getActiveAccount();
         const pending = account ? await getPendingBills(account) : [];
         const deletes = account ? await getPendingDeletes(account) : new Set<number>();
-        const cached = await loadBillMonthCache(currentDate);
+        const cached = account ? await loadBillMonthCache(account, currentDate) : null;
         return { pending, pendingDeletes: deletes, cached };
       });
       pendingBills = cacheRead.pending;
@@ -397,10 +397,12 @@ const List = () => {
 
         if (!selectedTypeId) {
           if (isStale()) return;
-          await saveBillMonthCache(currentDate, res.data.list, {
-            totalExpense: res.data.totalExpense,
-            totalIncome: res.data.totalIncome,
-          });
+          if (account) {
+            await saveBillMonthCache(account, currentDate, res.data.list, {
+              totalExpense: res.data.totalExpense,
+              totalIncome: res.data.totalIncome,
+            });
+          }
         }
       } else if (!hasCache) {
         // 没缓存且线上失败：先以 pendingOnly 回填 UI

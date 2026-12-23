@@ -29,6 +29,42 @@ export const getOfflineOpsKey = (account: string) => `${OFFLINE_OPS_USER_PREFIX}
 
 export const getBillMonthCacheKey = (month: string) => `${BILL_MONTH_CACHE_PREFIX}${month}`;
 
+export const getBillMonthCacheKeyForAccount = (account: string, month: string) =>
+  `${BILL_MONTH_CACHE_PREFIX}${account}:${month}`;
+
+/**
+ * 清除所有用户的月度账单缓存（包含遗留全局 key 与新账号 key）
+ */
+export async function clearAllUserBillMonthCaches(): Promise<void> {
+  const allKeys = await AsyncStorage.getAllKeys();
+  const monthCacheKeys = allKeys.filter(key =>
+    key.startsWith(BILL_MONTH_CACHE_PREFIX)
+  );
+  if (monthCacheKeys.length > 0) {
+    await AsyncStorage.multiRemove(monthCacheKeys);
+  }
+}
+
+export const getCategoriesCacheKey = (account: string) => `categories_cache:${account}`;
+
+/**
+ * 清除分类缓存
+ * account 为空：删除遗留字面 key + 所有账号前缀 key
+ * account 非空：只删除该账号 key 与遗留字面 key
+ */
+export async function clearUserCategoriesCache(account?: string | null): Promise<void> {
+  const keysToRemove = [CATEGORIES_CACHE_STORAGE_KEY];
+  if (account) {
+    keysToRemove.push(getCategoriesCacheKey(account));
+  } else {
+    const allKeys = await AsyncStorage.getAllKeys();
+    keysToRemove.push(
+      ...allKeys.filter(key => key.startsWith('categories_cache:'))
+    );
+  }
+  await AsyncStorage.multiRemove(Array.from(new Set(keysToRemove)));
+}
+
 /**
  * 获取当前用户的待同步账单存储 key
  */
@@ -89,6 +125,7 @@ export async function clearUserLocalData() {
   const dynamicKeys = allKeys.filter(
     key =>
       key.startsWith(BILL_MONTH_CACHE_PREFIX) ||
+      key.startsWith('categories_cache:') ||
       key.startsWith(LEGACY_BILL_CACHE_PREFIX) ||
       key.startsWith(LEGACY_BILL_META_PREFIX) ||
       key.startsWith('category_usage_lru:') ||
