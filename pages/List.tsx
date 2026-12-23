@@ -34,6 +34,7 @@ import {
 } from '../services/billTemplates';
 import { recordBookkeeping } from '../utils/bookkeepingHabit';
 import { runPostBillEffects, PostBillInfo } from '../services/postBillEffects';
+import { confirmAutoBill } from '../hooks/useAutoBookkeeping';
 import { billRefreshBus } from '../utils/refreshBus';
 import { traceAsync, startManualSpan, reportFirstScreen } from '../utils/perfTracing';
 
@@ -407,8 +408,11 @@ const List = () => {
   // 重跑前执行的 cleanup 会取消下方要打开表单的定时器，导致表单永远弹不出来。
   // 因此改用 autoBillHandledRef 做幂等防重，且不清理定时器（组件卸载后 billFormRef 为 null，open 是安全空操作）。
   const autoBillHandledRef = useRef(false);
+  // 当前自动记账表单对应的事件 id（提交保存成功后用于 ack 原生通知缓冲）
+  const autoBillEventIdRef = useRef<string | undefined>(undefined);
   useEffect(() => {
     const autoBill = route.params?.autoBill;
+    const autoBillEventId = route.params?.autoBillEventId;
     console.log('[List] autoBill effect triggered');
     if (!autoBill) {
       // 参数被清除，允许下一次自动记账
@@ -417,9 +421,10 @@ const List = () => {
     }
     if (autoBillHandledRef.current) return;
     autoBillHandledRef.current = true;
+    autoBillEventIdRef.current = autoBillEventId;
 
     // 立即清除参数，防止重复触发
-    navigation.setParams({ autoBill: undefined });
+    navigation.setParams({ autoBill: undefined, autoBillEventId: undefined });
 
     // 延迟一点以确保组件已渲染
     setTimeout(() => {
@@ -475,6 +480,7 @@ const List = () => {
   };
 
   const handleAdd = () => {
+    autoBillEventIdRef.current = undefined;
     setEditingId(null);
     billFormRef.current?.open();
   };
@@ -483,6 +489,7 @@ const List = () => {
 
   // 一键记账：点一下模板快捷入口，以今天日期直接完成记账
   const handleTemplatePress = (tpl: BillTemplate) => {
+    autoBillEventIdRef.current = undefined;
     const now = new Date();
     const dateStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
     handleBillSubmit({
@@ -537,6 +544,7 @@ const List = () => {
   }, [categories, reloadTemplates]);
 
   const handleEdit = useCallback((id: number) => {
+    autoBillEventIdRef.current = undefined;
     let targetItem: SubItem | undefined;
     for (const group of dataRef.current) {
       const item = group.items.find(i => i.id === id);
@@ -984,6 +992,10 @@ const List = () => {
     // 防止重复提交
     if (isSubmitting) return;
 
+    // 取出并清空自动记账事件 id：仅本次由自动记账弹窗进入的新增账单需要 ack
+    const autoBillEventId = autoBillEventIdRef.current;
+    autoBillEventIdRef.current = undefined;
+
     // 将日期转换为时间戳（毫秒）
     const timestamp = new Date(billData.date).getTime();
     const params = {
@@ -1093,6 +1105,11 @@ const List = () => {
       } finally {
         // 本地落库终点：bill.submit span 在此结束
         submitSpan?.end();
+      }
+
+      // 自动记账账单已由用户提交并本地保存：标记 inbox saved 并 ack 原生通知缓冲
+      if (autoBillEventId) {
+        confirmAutoBill(autoBillEventId);
       }
 
       if (jumpToMonth) {

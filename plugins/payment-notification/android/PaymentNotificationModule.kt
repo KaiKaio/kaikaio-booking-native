@@ -16,6 +16,7 @@ import com.facebook.react.bridge.WritableMap
 import com.facebook.react.modules.core.DeviceEventManagerModule
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.UUID
 
 /**
  * 支付通知自动记账原生模块：
@@ -66,12 +67,13 @@ class PaymentNotificationModule(reactContext: ReactApplicationContext) :
   }
 
   /**
-   * 拉取并清空缓冲的支付通知（JS 挂载后 / 每次回前台调用兜底）
+   * 只读拉取持久化缓冲中的支付通知（JS 挂载后 / 每次回前台调用兜底）。
+   * 事件不会在此处移除，需 JS 在用户确认/忽略后调用 ackEventById / ackEvent 才删除。
    */
   @ReactMethod
   fun getPendingEvents(promise: Promise) {
     val result: WritableArray = Arguments.createArray()
-    for (event in PaymentNotificationStore.drain(reactApplicationContext)) {
+    for (event in PaymentNotificationStore.peek(reactApplicationContext)) {
       result.pushMap(PaymentNotificationStore.toWritableMap(event))
     }
     promise.resolve(result)
@@ -90,6 +92,14 @@ class PaymentNotificationModule(reactContext: ReactApplicationContext) :
       text,
       time.toLong()
     )
+  }
+
+  /**
+   * 按事件 id 移除（优先推荐）：JS 在用户确认/明确忽略后回执。
+   */
+  @ReactMethod
+  fun ackEventById(id: String) {
+    PaymentNotificationStore.removeById(reactApplicationContext, id)
   }
 
   // RN 事件监听需要保持模块存活
@@ -154,7 +164,8 @@ class PaymentNotificationModule(reactContext: ReactApplicationContext) :
 internal object PaymentNotificationStore {
   private const val PREFS_NAME = "payment_notification_pending"
   private const val KEY_EVENTS = "events"
-  private const val MAX_PENDING_EVENTS = 20
+  private const val MAX_PENDING_EVENTS = 100
+  private const val KEY_ID = "id"
   private const val KEY_SOURCE = "source"
   private const val KEY_TITLE = "title"
   private const val KEY_TEXT = "text"
@@ -176,10 +187,11 @@ internal object PaymentNotificationStore {
   }
 
   private fun write(context: Context, array: JSONArray) {
-    prefs(context).edit().putString(KEY_EVENTS, array.toString()).apply()
+    // 同步落盘：避免 append 后进程被杀导致尚未 apply 的事件丢失
+    prefs(context).edit().putString(KEY_EVENTS, array.toString()).commit()
   }
 
-  /** 追加一条事件（超过上限时丢弃最旧的），返回该事件 */
+  /** 追加一条事件（超过上限时丢弃最旧的并记录日志），返回该事件 */
   fun append(
     context: Context,
     source: String,
@@ -188,6 +200,7 @@ internal object PaymentNotificationStore {
     time: Long
   ): JSONObject {
     val event = JSONObject().apply {
+      put(KEY_ID, UUID.randomUUID().toString())
       put(KEY_SOURCE, source)
       put(KEY_TITLE, title)
       put(KEY_TEXT, text)
@@ -198,22 +211,43 @@ internal object PaymentNotificationStore {
       list.put(event)
       while (list.length() > MAX_PENDING_EVENTS) {
         list.remove(0)
+        Log.w("PaymentNotif", "pending overflow, dropped oldest")
       }
       write(context, list)
     }
     return event
   }
 
-  /** 取出全部待处理事件并清空缓冲 */
-  fun drain(context: Context): List<JSONObject> {
+  /** 只读返回全部待处理事件，不清空缓冲（事件由 ack 移除） */
+  fun peek(context: Context): List<JSONObject> {
     synchronized(lock) {
       val list = read(context)
-      write(context, JSONArray())
       return (0 until list.length()).mapNotNull { list.optJSONObject(it) }
     }
   }
 
-  /** 移除一条已由 JS 处理完成的事件（只移除第一条完全匹配的记录） */
+  /** 按事件 id 移除（只移除第一条匹配的记录） */
+  fun removeById(context: Context, id: String): Boolean {
+    if (id.isEmpty()) return false
+    synchronized(lock) {
+      val list = read(context)
+      val kept = JSONArray()
+      var removed = false
+      for (i in 0 until list.length()) {
+        val item = list.optJSONObject(i) ?: continue
+        val isTarget = !removed && item.optString(KEY_ID) == id
+        if (isTarget) {
+          removed = true
+        } else {
+          kept.put(item)
+        }
+      }
+      if (removed) write(context, kept)
+      return removed
+    }
+  }
+
+  /** 移除一条已由 JS 处理完成的事件（兜底：按 source/title/text/time 匹配第一条记录） */
   fun remove(context: Context, source: String, title: String, text: String, time: Long) {
     synchronized(lock) {
       val list = read(context)
@@ -237,6 +271,8 @@ internal object PaymentNotificationStore {
   }
 
   fun toWritableMap(event: JSONObject): WritableMap = Arguments.createMap().apply {
+    val id = event.optString(KEY_ID)
+    if (id.isNotEmpty()) putString(KEY_ID, id)
     putString(KEY_SOURCE, event.optString(KEY_SOURCE))
     putString(KEY_TITLE, event.optString(KEY_TITLE))
     putString(KEY_TEXT, event.optString(KEY_TEXT))

@@ -6,6 +6,7 @@ import { NativeEventEmitter, NativeModules, Platform, EmitterSubscription } from
  */
 
 export interface PaymentNotificationEvent {
+  id?: string;
   source: 'Alipay' | 'WeChat';
   title: string;
   text: string;
@@ -81,6 +82,19 @@ export function ackPaymentNotification(event: PaymentNotificationEvent): void {
     );
   } catch (e) {
     console.error('Failed to ack payment notification', e);
+  }
+}
+
+/**
+ * 按事件 id 通知原生侧已确认/明确忽略，从持久化缓冲中移除（推荐，避免同名事件误删）。
+ * 事件不在缓冲中时为空操作，可安全重复调用。
+ */
+export function ackPaymentNotificationById(id: string): void {
+  if (!isPaymentNotificationAvailable) return;
+  try {
+    PaymentNotificationModule.ackEventById(id);
+  } catch (e) {
+    console.error('Failed to ack payment notification by id', e);
   }
 }
 

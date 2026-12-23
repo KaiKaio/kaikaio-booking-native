@@ -6,7 +6,7 @@ import List from './List';
 import Account from './Account';
 import Statistics from './Statistics';
 import { MainTabParamList } from '../types/navigation';
-import { useAutoBookkeeping } from '../hooks/useAutoBookkeeping';
+import { useAutoBookkeeping, ignoreAutoBill } from '../hooks/useAutoBookkeeping';
 import { useRecurringBillRunner } from '../hooks/useRecurringBillRunner';
 import { useMissedRecordReminder } from '../hooks/useMissedRecordReminder';
 import { useConfigSync } from '../hooks/useConfigSync';
@@ -32,7 +32,7 @@ const showToast = (message: string) => {
 const Main = () => {
   // P3 本地配置云端同步：周期账单/模板/提醒设置（启动/回前台/变更时同步）
   useConfigSync();
-  const { detectedBill, clearDetectedBill, notificationPermissionWarning, dismissNotificationPermissionWarning } = useAutoBookkeeping();
+  const { detectedBill, detectedEventId, clearDetectedBill, notificationPermissionWarning, dismissNotificationPermissionWarning } = useAutoBookkeeping();
   const {
     pendingConfirms,
     confirmAll,
@@ -84,6 +84,7 @@ const Main = () => {
 
   useEffect(() => {
     if (!detectedBill) return;
+    const eventId = detectedEventId;
 
     const categoryLine = detectedBill.category ? `\n分类：${detectedBill.category}` : '';
     const config: ConfirmDialogConfig = {
@@ -93,6 +94,8 @@ const Main = () => {
       confirmText: '记一笔',
       onCancel: () => {
         closeBillDialog();
+        // 用户明确忽略：inbox 标记 ignored 并 ack 原生缓冲
+        if (eventId) ignoreAutoBill(eventId);
         clearDetectedBill();
       },
       onConfirm: () => {
@@ -105,7 +108,7 @@ const Main = () => {
         };
         navigate('Main', {
           screen: 'List',
-          params: { autoBill }
+          params: { autoBill, autoBillEventId: eventId ?? undefined }
         });
         clearDetectedBill();
       }
@@ -120,7 +123,7 @@ const Main = () => {
       );
     }
     flushBillDialogQueue();
-  }, [detectedBill, clearDetectedBill, closeBillDialog, flushBillDialogQueue]);
+  }, [detectedBill, detectedEventId, clearDetectedBill, closeBillDialog, flushBillDialogQueue]);
 
   // 周期账单（确认模式）：到期账单询问用户是否记账
   useEffect(() => {

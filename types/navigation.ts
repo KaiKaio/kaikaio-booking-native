@@ -3,7 +3,10 @@ import { ParsedBill } from '../services/parser/types';
 
 export type MainTabParamList = {
   // openForm: 打开记账表单（漏记提示等场景跳转用）
-  List: { autoBill?: ParsedBill; openForm?: boolean } | undefined;
+  // autoBillEventId: 自动记账事件 id，保存成功后用于 ack 原生通知缓冲
+  List:
+    | { autoBill?: ParsedBill; autoBillEventId?: string; openForm?: boolean }
+    | undefined;
   Statistics: undefined;
   Account: undefined;
 };
