@@ -23,6 +23,10 @@ const LEGACY_BILL_META_PREFIX = 'bills_meta_';
 // 用户隔离的离线账单存储 key 前缀
 const PENDING_BILLS_USER_PREFIX = 'pending_bills_user';
 
+// 用户隔离的离线操作日志 key 前缀
+export const OFFLINE_OPS_USER_PREFIX = 'offline_ops_user';
+export const getOfflineOpsKey = (account: string) => `${OFFLINE_OPS_USER_PREFIX}:${account}`;
+
 export const getBillMonthCacheKey = (month: string) => `${BILL_MONTH_CACHE_PREFIX}${month}`;
 
 /**
@@ -104,7 +108,8 @@ export async function clearUserLocalData() {
       key.startsWith('config_sync_since_user:') ||
       key.startsWith('config_sync_meta_user:') ||
       key.startsWith('config_sync_tombstones_user:') ||
-      key.startsWith('config_sync_dirty_user:')
+      key.startsWith('config_sync_dirty_user:') ||
+      key.startsWith('offline_ops_user:')
   );
 
   const fixedKeys = [

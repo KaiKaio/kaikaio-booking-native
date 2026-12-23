@@ -1,0 +1,456 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import {
+  applyDeleteFilter,
+  cancelLocalAdd,
+  enqueueDeleteOp,
+  enqueueUpdateOp,
+  getPendingDeletes,
+  getPendingOps,
+  isCancelled,
+  isDeleteIdempotentSuccess,
+  legacyBillToAddOp,
+  loadOfflineOps,
+  mergeOpForEntity,
+  saveOfflineOps,
+  syncOfflineOps,
+  updatePendingOpPayload,
+} from '../utils/offlineOpLog';
+import type { OfflineOp } from '../utils/offlineOpLog';
+import { enqueueQueued } from '../utils/pendingBillQueue';
+import { getUserPendingBills, saveUserPendingBills } from '../utils/storage';
+
+const makeUpdateOp = (overrides: Partial<OfflineOp> = {}): OfflineOp => ({
+  op: 'update',
+  clientOpId: 'op_base',
+  entityId: '100',
+  baseVersion: 0,
+  payload: { amount: '10.00', billId: 100 },
+  status: 'pending',
+  createdAt: 1000,
+  ...overrides,
+});
+
+describe('OfflineOpLog: mergeOpForEntity', () => {
+  it('同实体 update 合并 payload，保留原 clientOpId 与 createdAt', () => {
+    const existing = makeUpdateOp({
+      clientOpId: 'op_a',
+      createdAt: 100,
+      payload: { amount: '10.00', remark: '旧备注', billId: 5 },
+    });
+    const incoming = makeUpdateOp({
+      clientOpId: 'op_b',
+      createdAt: 200,
+      payload: { amount: '20.00', billId: 5 },
+    });
+
+    const merged = mergeOpForEntity(existing, incoming);
+    expect(merged.payload).toEqual({
+      amount: '20.00',
+      remark: '旧备注',
+      billId: 5,
+    });
+    expect(merged.clientOpId).toBe('op_a');
+    expect(merged.createdAt).toBe(100);
+    expect(merged.op).toBe('update');
+  });
+
+  it('delete 覆盖同实体未执行 update，只保留 delete', () => {
+    const existing = makeUpdateOp({ clientOpId: 'op_a', createdAt: 100 });
+    const incoming: OfflineOp = {
+      op: 'delete',
+      clientOpId: 'op_del',
+      entityId: '100',
+      baseVersion: 0,
+      payload: { billId: 100 },
+      status: 'pending',
+      createdAt: 300,
+    };
+
+    const merged = mergeOpForEntity(existing, incoming);
+    expect(merged.op).toBe('delete');
+    expect(merged.clientOpId).toBe('op_del');
+    expect(merged.payload).toEqual({ billId: 100 });
+  });
+});
+
+describe('OfflineOpLog: applyDeleteFilter', () => {
+  it('按 pendingDeletes 中的 server id 过滤账单', () => {
+    const items = [{ id: 1 }, { id: 2 }, { id: 3 }];
+    expect(applyDeleteFilter(items, new Set([2]))).toEqual([{ id: 1 }, { id: 3 }]);
+    expect(applyDeleteFilter(items, new Set())).toEqual(items);
+  });
+});
+
+describe('OfflineOpLog: isDeleteIdempotentSuccess', () => {
+  it('code===200 视为成功', () => {
+    expect(isDeleteIdempotentSuccess({ code: 200, msg: 'ok' })).toBe(true);
+  });
+
+  it('code!==200 但 msg 表示不存在/未找到/404 时视为幂等成功', () => {
+    expect(isDeleteIdempotentSuccess({ code: 500, msg: '账单不存在' })).toBe(true);
+    expect(isDeleteIdempotentSuccess({ code: 500, msg: '未找到该账单' })).toBe(true);
+    expect(isDeleteIdempotentSuccess({ code: 404, msg: '404 not found' })).toBe(true);
+  });
+
+  it('其它失败与空响应不算成功', () => {
+    expect(isDeleteIdempotentSuccess({ code: 500, msg: '服务器错误' })).toBe(false);
+    expect(isDeleteIdempotentSuccess(undefined)).toBe(false);
+  });
+});
+
+describe('OfflineOpLog: legacyBillToAddOp', () => {
+  it('旧 SubItem 正确映射为 add op（failed/retryParams/localOnly）', () => {
+    const retryParams = {
+      amount: '12.00',
+      type_id: 3,
+      type_name: '餐饮',
+      date: 1700000000000,
+      pay_type: '1',
+      remark: '午饭',
+      client_local_id: 'local_1',
+    };
+    const op = legacyBillToAddOp('acc', {
+      id: -123,
+      localId: 'local_1',
+      syncStatus: 'failed',
+      retryParams,
+    });
+
+    expect(op.op).toBe('add');
+    expect(op.clientOpId).toBe('local_1');
+    expect(op.entityId).toBe('local_1');
+    expect(op.baseVersion).toBe(0);
+    expect(op.status).toBe('failed');
+    expect(op.createdAt).toBe(0);
+    expect(op.localOnly).toBe(true);
+    expect(op.payload.amount).toBe('12.00');
+    expect(op.payload.client_local_id).toBe('local_1');
+    expect(op.retryParams).toEqual(retryParams);
+
+    const positiveBillOp = legacyBillToAddOp('acc', {
+      id: 88,
+      localId: 'local_2',
+      syncStatus: 'syncing',
+      retryParams: { amount: '1.00', client_local_id: 'local_2' },
+    });
+    expect(positiveBillOp.status).toBe('pending');
+    expect(positiveBillOp.localOnly).toBe(false);
+  });
+});
+
+describe('OfflineOpLog: getPendingOps 合并', () => {
+  beforeEach(async () => {
+    await AsyncStorage.clear();
+  });
+
+  it('合并 pending_bills_user 与 offline_ops_user，同 entityId 以 op log 为准', async () => {
+    const account = 'user_merge';
+    await saveUserPendingBills(account, [
+      {
+        id: -1,
+        localId: 'local_legacy',
+        syncStatus: 'failed',
+        retryParams: {
+          amount: '5.00',
+          type_id: 1,
+          type_name: '餐饮',
+          date: 1,
+          pay_type: '1',
+          remark: '',
+          client_local_id: 'local_legacy',
+        },
+      },
+      {
+        id: -2,
+        localId: 'local_dup',
+        syncStatus: 'syncing',
+        retryParams: {
+          amount: '6.00',
+          client_local_id: 'local_dup',
+        },
+      },
+    ]);
+    await saveOfflineOps(account, [
+      {
+        op: 'add',
+        clientOpId: 'local_dup',
+        entityId: 'local_dup',
+        baseVersion: 0,
+        payload: { amount: '9.00', client_local_id: 'local_dup' },
+        status: 'pending',
+        createdAt: 1,
+        localOnly: true,
+      },
+      {
+        op: 'update',
+        clientOpId: 'op_u1',
+        entityId: '88',
+        baseVersion: 0,
+        payload: { amount: '7.00', billId: 88 },
+        status: 'pending',
+        createdAt: 2,
+      },
+    ]);
+
+    const ops = await getPendingOps(account);
+    expect(ops.map(op => op.entityId)).toEqual(['local_legacy', 'local_dup', '88']);
+    expect(ops.find(op => op.entityId === 'local_dup')?.payload.amount).toBe('9.00');
+    expect(ops.find(op => op.entityId === 'local_legacy')?.op).toBe('add');
+    expect(ops.find(op => op.entityId === '88')?.op).toBe('update');
+  });
+});
+
+describe('OfflineOpLog: enqueue 幂等与串行', () => {
+  beforeEach(async () => {
+    await AsyncStorage.clear();
+  });
+
+  it('连续 update 合并为一条，delete 覆盖 update', async () => {
+    const account = 'user_enqueue';
+    const first = await enqueueUpdateOp(account, {
+      entityId: '10',
+      payload: { amount: '1.00', remark: 'a', billId: 10 },
+    });
+    const second = await enqueueUpdateOp(account, {
+      entityId: '10',
+      payload: { amount: '2.00', billId: 10 },
+    });
+
+    expect(second.op).toBe('update');
+    expect(second.clientOpId).toBe(first.clientOpId);
+    expect(second.createdAt).toBe(first.createdAt);
+    expect(second.payload).toEqual({ amount: '2.00', remark: 'a', billId: 10 });
+
+    let ops = await loadOfflineOps(account);
+    expect(ops).toHaveLength(1);
+    expect(ops[0].clientOpId).toBe(first.clientOpId);
+
+    const deleted = await enqueueDeleteOp(account, { entityId: '10', billId: 10 });
+    expect(deleted.op).toBe('delete');
+    ops = await loadOfflineOps(account);
+    expect(ops).toHaveLength(1);
+    expect(ops[0].op).toBe('delete');
+    expect(ops[0].entityId).toBe('10');
+  });
+
+  it('enqueueQueued 串行执行并保持入队顺序', async () => {
+    const order: number[] = [];
+    await Promise.all([
+      enqueueQueued(async () => {
+        await new Promise(resolve => setTimeout(resolve, 10));
+        order.push(1);
+      }),
+      enqueueQueued(async () => {
+        order.push(2);
+      }),
+    ]);
+    expect(order).toEqual([1, 2]);
+  });
+
+  it('并发 enqueueUpdateOp 不同实体都会保留', async () => {
+    const account = 'user_concurrent';
+    await Promise.all([
+      enqueueUpdateOp(account, { entityId: '11', payload: { billId: 11 } }),
+      enqueueUpdateOp(account, { entityId: '12', payload: { billId: 12 } }),
+    ]);
+    const ops = await getPendingOps(account);
+    expect(ops.map(op => op.entityId).sort()).toEqual(['11', '12']);
+  });
+});
+
+describe('OfflineOpLog: syncOfflineOps', () => {
+  beforeEach(async () => {
+    await AsyncStorage.clear();
+  });
+
+  it('add 成功删除 op 与 pending bill', async () => {
+    const account = 'sync_add_ok';
+    await saveUserPendingBills(account, [
+      {
+        id: -1,
+        localId: 'local_ok',
+        syncStatus: 'failed',
+        retryParams: {
+          amount: '12.00',
+          type_id: 1,
+          type_name: '餐饮',
+          date: 1,
+          pay_type: '1',
+          remark: '',
+          client_local_id: 'local_ok',
+        },
+      },
+    ]);
+    const addBill = jest.fn(async () => ({ code: 200, data: { id: 5 } }));
+    const res = await syncOfflineOps(account, {
+      addBill,
+      updateBill: jest.fn(),
+      deleteBill: jest.fn(),
+    });
+
+    expect(res.syncedAdd).toEqual(['local_ok']);
+    expect(res.failed).toEqual([]);
+    expect(addBill).toHaveBeenCalledWith(
+      expect.objectContaining({ client_local_id: 'local_ok' })
+    );
+    expect(await getPendingOps(account)).toEqual([]);
+    expect(await getUserPendingBills(account)).toEqual([]);
+  });
+
+  it('add 失败标记 failed 且保留 op', async () => {
+    const account = 'sync_add_fail';
+    await saveUserPendingBills(account, [
+      {
+        id: -1,
+        localId: 'local_fail',
+        syncStatus: 'syncing',
+        retryParams: {
+          amount: '8.00',
+          client_local_id: 'local_fail',
+        },
+      },
+    ]);
+    const res = await syncOfflineOps(account, {
+      addBill: jest.fn(async () => ({ code: 500, msg: '失败' })),
+      updateBill: jest.fn(),
+      deleteBill: jest.fn(),
+    });
+
+    expect(res.syncedAdd).toEqual([]);
+    expect(res.failed).toEqual(['local_fail']);
+    const ops = await getPendingOps(account);
+    expect(ops).toHaveLength(1);
+    expect(ops[0].status).toBe('failed');
+    const bills = await getUserPendingBills(account);
+    expect(bills[0].syncStatus).toBe('failed');
+  });
+
+  it('delete 404/不存在视为幂等成功并删除 op', async () => {
+    const account = 'sync_delete_ok';
+    await enqueueDeleteOp(account, { entityId: '9', billId: 9 });
+    const deleteBill = jest.fn(async () => ({ code: 404, msg: '账单不存在' }));
+    const res = await syncOfflineOps(account, {
+      addBill: jest.fn(),
+      updateBill: jest.fn(),
+      deleteBill,
+    });
+
+    expect(deleteBill).toHaveBeenCalledWith(9);
+    expect(res.syncedDelete).toEqual([9]);
+    expect(res.failed).toEqual([]);
+    expect(await getPendingOps(account)).toEqual([]);
+  });
+
+  it('update 失败保留 op 并标记 failed，异常不抛出', async () => {
+    const account = 'sync_update_fail';
+    const op = await enqueueUpdateOp(account, {
+      entityId: '7',
+      payload: { amount: '3.00', billId: 7 },
+    });
+    const res = await syncOfflineOps(account, {
+      addBill: jest.fn(),
+      updateBill: jest.fn(async () => {
+        throw new Error('network error');
+      }),
+      deleteBill: jest.fn(),
+    });
+
+    expect(res.syncedUpdate).toEqual([]);
+    expect(res.failed).toEqual([op.clientOpId]);
+    const ops = await getPendingOps(account);
+    expect(ops).toHaveLength(1);
+    expect(ops[0].op).toBe('update');
+    expect(ops[0].status).toBe('failed');
+  });
+});
+
+describe('OfflineOpLog: 墓碑与补偿删除', () => {
+  beforeEach(async () => {
+    await AsyncStorage.clear();
+  });
+
+  it('补偿 delete op 会进入 getPendingDeletes', async () => {
+    const account = 'comp_user';
+    const op = await enqueueDeleteOp(account, {
+      entityId: '12',
+      billId: 12,
+      compensation: true,
+    });
+    expect(op.compensation).toBe(true);
+    expect(op.payload.billId).toBe(12);
+    const pendingDeletes = await getPendingDeletes(account);
+    expect(pendingDeletes.has(12)).toBe(true);
+  });
+
+  it('cancelLocalAdd 写墓碑并可被 isCancelled 识别，本地墓碑不进入 pendingDeletes', async () => {
+    const account = 'tombstone_user';
+    await saveUserPendingBills(account, [
+      {
+        id: -1,
+        localId: 'local_x',
+        syncStatus: 'failed',
+        retryParams: { amount: '1.00', client_local_id: 'local_x' },
+      },
+    ]);
+    await cancelLocalAdd(account, 'local_x');
+
+    expect(await isCancelled(account, 'local_x')).toBe(true);
+    expect(await getUserPendingBills(account)).toEqual([]);
+    const pendingDeletes = await getPendingDeletes(account);
+    expect(pendingDeletes.size).toBe(0);
+  });
+});
+
+describe('OfflineOpLog: updatePendingOpPayload', () => {
+  beforeEach(async () => {
+    await AsyncStorage.clear();
+  });
+
+  it('更新本地新增账单的 retryParams 并保留 failed 状态', async () => {
+    const account = 'edit_local_user';
+    await saveUserPendingBills(account, [
+      {
+        id: -1,
+        localId: 'local_edit',
+        type: '旧分类',
+        icon: 'icon',
+        remark: '旧备注',
+        amount: -10,
+        typeId: 1,
+        date: '1000',
+        payType: '1',
+        rawAmount: 10,
+        syncStatus: 'failed',
+        retryParams: {
+          amount: '10.00',
+          type_id: 1,
+          type_name: '旧分类',
+          date: 1000,
+          pay_type: '1',
+          remark: '旧备注',
+          client_local_id: 'local_edit',
+        },
+      },
+    ]);
+
+    await updatePendingOpPayload(account, 'local_edit', {
+      amount: '20.00',
+      type_id: 2,
+      type_name: '新分类',
+      date: 2000,
+      pay_type: '1',
+      remark: '新备注',
+    });
+
+    const bills = await getUserPendingBills(account);
+    expect(bills[0].type).toBe('新分类');
+    expect(bills[0].remark).toBe('新备注');
+    expect(bills[0].rawAmount).toBe(20);
+    expect(bills[0].retryParams.amount).toBe('20.00');
+    expect(bills[0].retryParams.client_local_id).toBe('local_edit');
+    expect(bills[0].syncStatus).toBe('failed');
+
+    const ops = await getPendingOps(account);
+    expect(ops[0].payload.amount).toBe('20.00');
+  });
+});

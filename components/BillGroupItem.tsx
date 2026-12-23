@@ -22,6 +22,7 @@ export type SubItem = {
   syncStatus?: SyncStatus; // 'syncing' | 'synced' | 'failed'
   localId?: string; // 本地唯一标识,用于乐观更新时定位
   retryParams?: any; // 用于重试的参数
+  opSyncStatus?: 'pending' | 'failed'; // 离线操作同步状态（预留）
 };
 
 // 定义 DailyBillGroup 类型
@@ -37,6 +38,7 @@ export type BillGroupItemProps = {
   highlightedLocalId: string | null;
   onDeleteSuccess: () => void;
   onDelete: ({ id, localId }: { id: number; localId?: string }) => Promise<void>;
+  onDeleteServer?: (serverId: number) => Promise<void> | void;
   onEdit: (id: number) => void;
   onRetry: (localId: string) => Promise<void>;
 };
@@ -46,6 +48,7 @@ const BillGroupItem: React.FC<BillGroupItemProps> = ({
   highlightedLocalId,
   onDeleteSuccess,
   onDelete,
+  onDeleteServer,
   onEdit,
   onRetry,
 }) => {
@@ -68,6 +71,7 @@ const BillGroupItem: React.FC<BillGroupItemProps> = ({
           isHighlighted={subItem.localId === highlightedLocalId}
           onDeleteSuccess={onDeleteSuccess}
           onDelete={onDelete}
+          onDeleteServer={onDeleteServer}
           onEdit={onEdit}
           onRetry={onRetry}
           isLast={index === item.items.length - 1}

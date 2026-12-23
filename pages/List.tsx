@@ -21,10 +21,19 @@ import {
 } from '@/utils/storage';
 import {
   enqueuePendingBill,
-  removePendingBill,
   updatePendingBillStatus,
   getPendingBills,
 } from '@/utils/pendingBillQueue';
+import {
+  syncOfflineOps,
+  enqueueUpdateOp,
+  enqueueDeleteOp,
+  updatePendingOpPayload,
+  getPendingDeletes,
+  isCancelled,
+  cancelLocalAdd,
+} from '@/utils/offlineOpLog';
+import type { OfflineOp } from '@/utils/offlineOpLog';
 import {
   BillTemplate,
   loadTemplates,
@@ -74,6 +83,8 @@ const List = () => {
   const [highlightedLocalId, setHighlightedLocalId] = useState<string | null>(null);
   const flatListRef = useRef<FlatList>(null);
   const needsRefetchRef = useRef(false);
+  // localId -> 服务端账单 id（撤销/补偿删除时用于定位服务端账单）
+  const serverIdByLocalIdRef = useRef<Map<string, number>>(new Map());
 
   
   const billFormRef = useRef<BillFormRef>(null);
@@ -81,10 +92,6 @@ const List = () => {
   
   // 生成唯一本地ID
   const generateLocalId = () => `local_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
-
-  // 用于“取消乐观删除”：当用户删除了本地未同步成功的数据，
-  // 后续 addBill 的异步回写不应再把它插回列表。
-  const cancelledLocalIdsRef = useRef<Set<string>>(new Set());
 
   const [orderBy, setOrderBy] = useState<'ASC' | 'DESC'>('DESC');
   const [showTypePicker, setShowTypePicker] = useState(false);
@@ -200,12 +207,41 @@ const List = () => {
       .filter(group => group.items.length > 0);
   }, [orderBy, selectedTypeId]);
 
-  const mergePendingBills = useCallback((serverData: DailyBillGroup[], pendingBills: SubItem[]) => {
-    if (!currentDate || pendingBills.length === 0) {
+  const mergePendingBills = useCallback((serverData: DailyBillGroup[], pendingBills: SubItem[], pendingDeletes: Set<number> = new Set()) => {
+    if (!currentDate || (pendingBills.length === 0 && pendingDeletes.size === 0)) {
       return serverData;
     }
 
-    const merged: DailyBillGroup[] = serverData.map(group => ({ ...group, items: [...group.items] }));
+    // 先过滤掉有待同步 delete op 的服务端账单，空分组直接丢弃
+    const merged: DailyBillGroup[] = serverData
+      .map(group => {
+        const filteredItems = pendingDeletes.size > 0
+          ? group.items.filter(item => !pendingDeletes.has(item.id))
+          : group.items;
+        if (filteredItems.length === 0) return null;
+        if (filteredItems.length === group.items.length) {
+          return { ...group, items: [...group.items] };
+        }
+        const totals = filteredItems.reduce(
+          (acc, item) => {
+            const absAmount = Math.abs(item.rawAmount ?? item.amount);
+            if (item.payType === '1') {
+              acc.total += absAmount;
+            } else {
+              acc.income += absAmount;
+            }
+            return acc;
+          },
+          { total: 0, income: 0 }
+        );
+        return {
+          ...group,
+          total: totals.total,
+          income: totals.income,
+          items: filteredItems,
+        };
+      })
+      .filter((group): group is DailyBillGroup => group !== null);
     const monthPrefix = `${currentDate}-`;
 
     pendingBills
@@ -292,19 +328,22 @@ const List = () => {
     // 但为了避免 UI 跳动：只在最终确定数据源后，统一 setData 一次
     let hasCache = false;
     let pendingBills: SubItem[] = [];
+    let pendingDeletes: Set<number> = new Set();
     let finalDataState: DataState = 'online';
     let nextData: DailyBillGroup[] = [];
     let nextSummary: { totalExpense: number; totalIncome: number } | null = null;
 
     try {
-      // 子 span：本地缓存读取（待同步账单 + 月份缓存）
+      // 子 span：本地缓存读取（待同步账单 + 待同步删除 + 月份缓存）
       const cacheRead = await traceAsync('bill.load.cache', 'read local cache', async () => {
         const account = await getActiveAccount();
         const pending = account ? await getPendingBills(account) : [];
+        const deletes = account ? await getPendingDeletes(account) : new Set<number>();
         const cached = await loadBillMonthCache(currentDate);
-        return { pending, cached };
+        return { pending, pendingDeletes: deletes, cached };
       });
       pendingBills = cacheRead.pending;
+      pendingDeletes = cacheRead.pendingDeletes;
       const cachedMonth = cacheRead.cached;
 
       if (cachedMonth) {
@@ -312,7 +351,7 @@ const List = () => {
 
         const transformedCached = transformDailyBills(cachedMonth.list);
         const filteredCached = applyTypeAndOrder(transformedCached);
-        nextData = mergePendingBills(filteredCached, pendingBills);
+        nextData = mergePendingBills(filteredCached, pendingBills, pendingDeletes);
         nextSummary = cachedMonth.summary;
         finalDataState = nextData.length === 0 ? 'empty' : 'offline-cached';
       }
@@ -335,7 +374,7 @@ const List = () => {
       if (res.code === 200) {
         const transformedData = transformDailyBills(res.data.list);
         const filteredData = applyTypeAndOrder(transformedData);
-        const mergedData = mergePendingBills(filteredData, pendingBills);
+        const mergedData = mergePendingBills(filteredData, pendingBills, pendingDeletes);
 
         nextData = mergedData;
         nextSummary = {
@@ -352,7 +391,7 @@ const List = () => {
         }
       } else if (!hasCache) {
         // 没缓存且线上失败：先以 pendingOnly 回填 UI
-        nextData = mergePendingBills([], pendingBills);
+        nextData = mergePendingBills([], pendingBills, pendingDeletes);
         finalDataState = nextData.length === 0 ? 'error' : 'offline-cached';
       }
     } catch (error) {
@@ -360,7 +399,7 @@ const List = () => {
 
       // 如果没缓存：只用待同步账单回填 UI（避免空白/报错闪烁）
       if (!hasCache) {
-        nextData = mergePendingBills([], pendingBills);
+        nextData = mergePendingBills([], pendingBills, pendingDeletes);
         finalDataState = nextData.length > 0 ? 'offline-cached' : 'error';
       }
     } finally {
@@ -634,6 +673,44 @@ const List = () => {
     };
   }, []);
 
+  // 从当前列表移除满足条件的账单项，并同步维护分组统计与顶部汇总
+  const removeDataItems = useCallback((matcher: (item: SubItem) => boolean) => {
+    setData(prevData => {
+      let removedExpense = 0;
+      let removedIncome = 0;
+
+      const nextGroups: DailyBillGroup[] = prevData
+        .map(group => {
+          const filteredItems = group.items.filter(item => {
+            if (matcher(item)) {
+              const amountAbs = Math.abs(item.rawAmount ?? item.amount);
+              if (item.payType === '1') {
+                removedExpense += amountAbs;
+              } else {
+                removedIncome += amountAbs;
+              }
+              return false;
+            }
+            return true;
+          });
+
+          if (filteredItems.length === 0) return null;
+          if (filteredItems.length === group.items.length) return group;
+          return recalculateGroup(group.date, filteredItems);
+        })
+        .filter((g): g is DailyBillGroup => g !== null);
+
+      if (removedExpense > 0 || removedIncome > 0) {
+        setSummary(prev => ({
+          totalExpense: prev.totalExpense - removedExpense,
+          totalIncome: prev.totalIncome - removedIncome,
+        }));
+      }
+
+      return nextGroups;
+    });
+  }, [recalculateGroup]);
+
   const findSubItemById = useCallback((targetId: number): SubItem | undefined => {
     for (const group of data) {
       const matched = group.items.find(item => item.id === targetId);
@@ -736,9 +813,17 @@ const List = () => {
     }
   }, []);
 
+  const showToast = useCallback((message: string) => {
+    if (Platform.OS === 'android') {
+      ToastAndroid.show(message, ToastAndroid.SHORT);
+    } else {
+      Alert.alert('提示', message);
+    }
+  }, []);
+
   // 重试同步
   // 离线/重试账单补同步成功后，同样触发 streak 打卡与预算轻提醒（均幂等/去重）
-  const runPostBillEffectsWithRetryParams = (retryParams: any) => {
+  const runPostBillEffectsWithRetryParams = useCallback((retryParams: any) => {
     if (!retryParams?.date) return;
     const d = new Date(retryParams.date);
     if (isNaN(d.getTime())) return;
@@ -751,141 +836,164 @@ const List = () => {
       type: String(retryParams.pay_type) === '2' ? '2' : '1',
     };
     runPostBillEffects(info, showToast);
-  };
+  }, [showToast]);
 
-  const handleRetrySync = useCallback(async (localId: string) => {
-    if (cancelledLocalIdsRef.current.has(localId)) return;
+  // 统一回放离线队列，并把同步结果映射回当前页面状态
+  const performSyncOfflineOps = useCallback(async (
+    accountOverride?: string,
+    opFilter?: (op: OfflineOp) => boolean
+  ) => {
+    let account = accountOverride;
+    if (!account) {
+      account = (await getActiveAccount()) || undefined;
+    }
+    if (!account) return null;
 
-    // 找到对应的账单项
-    let targetItem: SubItem | undefined;
-    for (const group of dataRef.current) {
-      const item = group.items.find(i => i.localId === localId);
-      if (item) {
-        targetItem = item;
-        break;
+    // 同步前抓取待同步 add 的 retryParams，成功后补发打卡/预算提醒
+    let pendingBills: SubItem[] = [];
+    try {
+      pendingBills = await getPendingBills(account);
+    } catch (error) {
+      console.error('Failed to read pending bills before sync', error);
+    }
+    const retryParamsByLocalId = new Map<string, any>();
+    pendingBills.forEach(bill => {
+      if (bill.localId && bill.retryParams) {
+        retryParamsByLocalId.set(bill.localId, bill.retryParams);
+      }
+    });
+
+    const addDataByLocalId = new Map<string, BillDetail>();
+    const updateDataById = new Map<number, BillDetail>();
+    const deps = {
+      addBill: async (p: any) => {
+        const res = await traceAsync('bill.submit.network', 'addBill', () => addBill(p));
+        if (res?.code === 200 && res.data) {
+          const localId = res.data.client_local_id || p?.client_local_id;
+          if (localId) {
+            addDataByLocalId.set(localId, res.data);
+          }
+        }
+        return res;
+      },
+      updateBill: async (p: any) => {
+        const res = await traceAsync('bill.update.network', 'updateBill', () => updateBill(p));
+        if (res?.code === 200 && res.data) {
+          updateDataById.set(p.id ?? res.data.id, res.data);
+        }
+        return res;
+      },
+      deleteBill: (id: number) => deleteBill(id),
+    };
+
+    const result = await syncOfflineOps(account, deps, opFilter);
+
+    if (result.syncedAdd.length > 0) {
+      let needsRefetchFallback = false;
+      result.syncedAdd.forEach(localId => {
+        const serverData = addDataByLocalId.get(localId);
+        if (serverData) {
+          const serverId = serverData.id;
+          serverIdByLocalIdRef.current.set(localId, serverId);
+          upsertLocalDataItem(
+            buildSubItemFromServer(serverData),
+            item => item.localId === localId || item.id === serverId
+          );
+        } else {
+          needsRefetchFallback = true;
+        }
+        const retryParams = retryParamsByLocalId.get(localId);
+        if (retryParams) {
+          runPostBillEffectsWithRetryParams(retryParams);
+        }
+      });
+      if (needsRefetchFallback) {
+        if (loadingRef.current) {
+          needsRefetchRef.current = true;
+        } else {
+          fetchBills();
+        }
       }
     }
-    if (!targetItem?.retryParams) return;
+
+    if (result.syncedUpdate.length > 0) {
+      result.syncedUpdate.forEach(serverId => {
+        const serverData = updateDataById.get(serverId);
+        if (serverData) {
+          upsertLocalDataItem(
+            buildSubItemFromServer(serverData),
+            item => item.id === serverId || item.id === serverData.id
+          );
+        }
+      });
+    }
+
+    if (result.syncedDelete.length > 0) {
+      const deletedIds = new Set(result.syncedDelete);
+      removeDataItems(item => deletedIds.has(item.id));
+    }
+
+    if (result.failed.length > 0) {
+      const failedSet = new Set(result.failed);
+      setData(prevData => prevData.map(group => {
+        let changed = false;
+        const items = group.items.map(item => {
+          if (item.localId && failedSet.has(item.localId) && item.syncStatus !== 'failed') {
+            changed = true;
+            return { ...item, syncStatus: 'failed' as SyncStatus };
+          }
+          return item;
+        });
+        return changed ? { ...group, items } : group;
+      }));
+    }
+
+    return { result, addDataByLocalId, updateDataById, retryParamsByLocalId };
+  }, [buildSubItemFromServer, fetchBills, removeDataItems, runPostBillEffectsWithRetryParams, upsertLocalDataItem]);
+
+  const handleRetrySync = useCallback(async (localId: string) => {
+    const account = await getActiveAccount();
+    if (!account) return;
+    if (await isCancelled(account, localId)) return;
+
+    // 找到对应的账单项
+    const targetItem = dataRef.current
+      .flatMap(group => group.items)
+      .find(item => item.localId === localId);
+    if (!targetItem) return;
 
     // 更新状态为同步中
     await updateLocalBillStatus(localId, 'syncing');
 
-    try {
-      const res = await addBill(targetItem.retryParams);
-      if (cancelledLocalIdsRef.current.has(localId)) return;
+    const syncInfo = await performSyncOfflineOps(
+      account,
+      op => op.op === 'add' && (op.clientOpId === localId || op.entityId === localId)
+    );
+    if (!syncInfo) return;
 
-      if (res.code === 200) {
-        await updateLocalBillStatus(localId, 'synced');
-        if (res.data) {
-          const serverId = res.data.id;
-          if (cancelledLocalIdsRef.current.has(localId)) return;
-          upsertLocalDataItem(buildSubItemFromServer(res.data), item => item.localId === localId || item.id === serverId);
-        }
-        
-        if (loadingRef.current) {
-          needsRefetchRef.current = true;
-        }
-        showToast('同步成功');
-        runPostBillEffectsWithRetryParams(targetItem.retryParams);
-      } else {
-        if (cancelledLocalIdsRef.current.has(localId)) return;
-        await updateLocalBillStatus(localId, 'failed');
-        showToast('同步失败,请重试');
-        
-        if (loadingRef.current) {
-          needsRefetchRef.current = true;
-        }
-      }
-    } catch (error) {
-      if (cancelledLocalIdsRef.current.has(localId)) return;
-      await updateLocalBillStatus(localId, 'failed');
+    if (syncInfo.result.syncedAdd.includes(localId)) {
+      showToast('同步成功');
+    } else if (syncInfo.result.failed.length > 0) {
       showToast('同步失败,请重试');
-      
-      if (loadingRef.current) {
-        needsRefetchRef.current = true;
-      }
     }
-  }, [buildSubItemFromServer, updateLocalBillStatus, upsertLocalDataItem]);
 
-  // 重试失败待同步账单
+    if (loadingRef.current) {
+      needsRefetchRef.current = true;
+    }
+  }, [performSyncOfflineOps, showToast, updateLocalBillStatus]);
+
+  // 重试失败待同步账单：统一回放离线操作队列
   const retryFailedPendingBills = useCallback(async () => {
-    const account = await getActiveAccount();
-    if (!account) return;
-
-    // 从本地加载待同步账单
-    const pendingBills = await getPendingBills(account);
-
-    // 过滤出失败状态账单、有本地ID账单、有重试参数菜单
-    const failedBills = pendingBills.filter(item => item.syncStatus === 'failed' && item.localId && item.retryParams);
-
-    // 如果没有对应数据、跳出函数
-    if (failedBills.length === 0) return;
-
-    // 同步结束标识（解决多次同步问题）
-    let hasSynced = false;
-
-    // 遍历待同步的账单
-    for (const bill of failedBills) {
-      if (!bill.localId || !bill.retryParams) continue;
-
-      // cancelledLocalIdsRef 里面是不需要同步的本地数据（已被用户删除），所以跳出
-      if (cancelledLocalIdsRef.current.has(bill.localId)) continue;
-
-      // 改变账单状态为 “同步中”
-      await updateLocalBillStatus(bill.localId, 'syncing');
-      try {
-        // 调用接口添加账单
-        const res = await addBill(bill.retryParams);
-        if (cancelledLocalIdsRef.current.has(bill.localId)) continue;
-
-        if (res.code === 200) {
-          // 改变账单状态为 “已同步”
-          await updateLocalBillStatus(bill.localId, 'synced');
-          if (res.data) {
-            const serverId = res.data.id;
-            if (cancelledLocalIdsRef.current.has(bill.localId)) continue;
-            upsertLocalDataItem(buildSubItemFromServer(res.data), item => item.localId === bill.localId || item.id === serverId);
-          }
-          hasSynced = true;
-          runPostBillEffectsWithRetryParams(bill.retryParams);
-          
-          if (loadingRef.current) {
-            needsRefetchRef.current = true;
-          }
-        } else {
-          if (cancelledLocalIdsRef.current.has(bill.localId)) continue;
-          await updateLocalBillStatus(bill.localId, 'failed');
-          
-          if (loadingRef.current) {
-            needsRefetchRef.current = true;
-          }
-        }
-      } catch (error) {
-        if (cancelledLocalIdsRef.current.has(bill.localId)) continue;
-        await updateLocalBillStatus(bill.localId, 'failed');
-        
-        if (loadingRef.current) {
-          needsRefetchRef.current = true;
-        }
-      }
-    }
-
-    if (hasSynced) {
+    const syncInfo = await performSyncOfflineOps();
+    if (!syncInfo) return;
+    if (syncInfo.result.syncedAdd.length > 0) {
       showToast('离线账单已自动同步');
     }
-  }, [buildSubItemFromServer, updateLocalBillStatus, upsertLocalDataItem]);
+  }, [performSyncOfflineOps, showToast]);
 
   useEffect(() => {
     retryFailedPendingBills();
   }, [currentDate, retryFailedPendingBills]);
-
-  const showToast = useCallback((message: string) => {
-    if (Platform.OS === 'android') {
-      ToastAndroid.show(message, ToastAndroid.SHORT);
-    } else {
-      Alert.alert('提示', message);
-    }
-  }, []);
 
   // ===== 记账成功轻量 Toast + 撤销 =====
   const [undoToast, setUndoToast] = useState<{
@@ -894,8 +1002,6 @@ const List = () => {
     secondary?: { label: string; onPress: () => void };
   } | null>(null);
   const undoToastTimerRef = useRef<NodeJS.Timeout | null>(null);
-  // localId -> 服务端账单 id（撤销已同步的账单时用于补偿删除）
-  const serverIdByLocalIdRef = useRef<Map<string, number>>(new Map());
 
   const showUndoToast = (
     message: string,
@@ -912,56 +1018,36 @@ const List = () => {
     const localId = localBill.localId;
     if (!localId) return;
 
-    // 标记取消：避免后续 addBill 回写把它插回列表
-    cancelledLocalIdsRef.current.add(localId);
-    const account = await getActiveAccount();
-    if (account) {
-      await removePendingBill(account, localId);
-    }
-
     const serverId = serverIdByLocalIdRef.current.get(localId);
     serverIdByLocalIdRef.current.delete(localId);
 
-    setData(prevData => {
-      let removedItem: SubItem | undefined;
-
-      const nextGroups: DailyBillGroup[] = prevData
-        .map(group => {
-          const filteredItems = group.items.filter(item => {
-            const matched = item.localId === localId || (serverId != null && item.id === serverId);
-            if (matched) removedItem = item;
-            return !matched;
-          });
-
-          if (filteredItems.length === 0) return null;
-          return recalculateGroup(group.date, filteredItems);
-        })
-        .filter((g): g is DailyBillGroup => g !== null);
-
-      if (removedItem) {
-        const removedPayType = removedItem.payType;
-        const amountAbs = Math.abs(removedItem.rawAmount ?? removedItem.amount);
-        setSummary(prev => ({
-          totalExpense: prev.totalExpense - (removedPayType === '1' ? amountAbs : 0),
-          totalIncome: prev.totalIncome - (removedPayType === '2' ? amountAbs : 0),
-        }));
-      }
-
-      return nextGroups;
-    });
-
-    if (serverId) {
-      try {
-        const res = await deleteBill(serverId);
-        if (res?.code !== 200) {
-          showToast('撤销失败：云端账单删除出错');
-        }
-      } catch (error) {
-        console.error('Failed to undo synced bill', error);
-        showToast('撤销失败：云端账单删除出错');
+    const account = await getActiveAccount();
+    if (account) {
+      // 持久化墓碑：移除 pending add op 并写入 delete tombstone，避免在途 add 回写
+      await cancelLocalAdd(account, localId);
+      if (serverId) {
+        await enqueueDeleteOp(account, {
+          entityId: String(serverId),
+          billId: serverId,
+          compensation: true,
+        });
       }
     }
-  }, [recalculateGroup]);
+
+    removeDataItems(item => item.localId === localId || (serverId != null && item.id === serverId));
+
+    if (account && serverId) {
+      try {
+        const syncInfo = await performSyncOfflineOps(account);
+        if (!syncInfo || !syncInfo.result.syncedDelete.includes(serverId)) {
+          showToast('撤销未完成，将在稍后自动重试');
+        }
+      } catch (error) {
+        console.error('Failed to sync undo delete op', error);
+        showToast('撤销未完成，将在稍后自动重试');
+      }
+    }
+  }, [performSyncOfflineOps, removeDataItems, showToast]);
 
   useEffect(() => {
     let timeoutId: NodeJS.Timeout;
@@ -1010,11 +1096,10 @@ const List = () => {
     if (editingId) {
       // P0-2 埋点：修改账单流程
       const editSpan = startManualSpan('bill.update', 'bill update', { billId: editingId });
-      const previousData = data;
-      const previousSummary = summary;
       const oldItem = findSubItemById(editingId);
       const category = categories.find(c => c.id === billData.category);
       const optimisticEditedItem: SubItem = {
+        ...(oldItem ?? {}),
         id: editingId,
         type: billData.categoryName,
         icon: category?.icon || 'icon-qianming',
@@ -1039,25 +1124,49 @@ const List = () => {
         upsertLocalDataItem(optimisticEditedItem, item => item.id === editingId);
       }
 
+      // 本地尚未同步的新增（id < 0）：不调用 updateBill，字段合并进 add op
+      const isLocalUnsynced = editingId < 0 || (oldItem?.id ?? 0) < 0;
       setIsSubmitting(true);
       try {
-        const res = await traceAsync('bill.update.network', 'updateBill', () => updateBill({ ...params, id: editingId }));
-        if (res.code !== 200) {
-          throw new Error(res.msg || '修改失败');
+        if (isLocalUnsynced) {
+          const localId = oldItem?.localId;
+          const account = await getActiveAccount();
+          if (account && localId) {
+            await updatePendingOpPayload(account, localId, params);
+          }
+          showToast('已保存');
+          return;
         }
 
-        if (res.data) {
-          const serverId = res.data.id;
-          upsertLocalDataItem(buildSubItemFromServer(res.data), item => item.id === editingId || item.id === serverId);
+        const account = await getActiveAccount();
+        if (!account) {
+          throw new Error('未登录');
         }
-        
-        if (loadingRef.current) {
-          needsRefetchRef.current = true;
+        await enqueueUpdateOp(account, {
+          entityId: String(editingId),
+          payload: { ...params, billId: editingId },
+        });
+        const syncInfo = await performSyncOfflineOps(account);
+        const synced = !!syncInfo && syncInfo.result.syncedUpdate.includes(editingId);
+
+        if (synced) {
+          const serverData = syncInfo?.updateDataById.get(editingId);
+          if (serverData) {
+            upsertLocalDataItem(
+              buildSubItemFromServer(serverData),
+              item => item.id === editingId || item.id === serverData.id
+            );
+          }
+          if (loadingRef.current) {
+            needsRefetchRef.current = true;
+          }
+          showToast('已保存');
+        } else {
+          showToast('修改失败，已留在本地，稍后自动同步');
         }
       } catch (error: any) {
-        setData(previousData);
-        setSummary(previousSummary);
-        Alert.alert('错误', error.message || '修改失败');
+        console.error('Failed to update bill', error);
+        showToast('修改失败，已留在本地，稍后自动同步');
       } finally {
         editSpan?.end();
         setIsSubmitting(false);
@@ -1094,9 +1203,11 @@ const List = () => {
 
       try {
         // 将本地账单保存到 Storage，以便离线时展示和后续重试
-        if (!cancelledLocalIdsRef.current.has(localBill.localId!)) {
-          const account = await getActiveAccount();
-          if (account && !cancelledLocalIdsRef.current.has(localBill.localId!)) {
+        const localId = localBill.localId!;
+        const account = await getActiveAccount();
+        if (account) {
+          const cancelled = await isCancelled(account, localId);
+          if (!cancelled) {
             await enqueuePendingBill(account, localBill);
           }
         }
@@ -1121,39 +1232,65 @@ const List = () => {
 
       try {
         const localId = localBill.localId!;
-        const res = await traceAsync('bill.submit.network', 'addBill', () => addBill({ ...params, client_local_id: localBill.localId }));
+        const res = await traceAsync('bill.submit.network', 'addBill', () => addBill({ ...params, client_local_id: localId }));
 
         if (res.code === 200) {
-          // 已撤销：若服务端已创建成功，需要补偿删除
-          if (cancelledLocalIdsRef.current.has(localId)) {
-            if (res.data?.id) {
-              deleteBill(res.data.id).catch(err => console.error('Failed to delete undone bill', err));
+          const account = await getActiveAccount();
+          const cancelledNow = account ? await isCancelled(account, localId) : false;
+          const serverId = res.data?.id;
+
+          // 已撤销：若服务端已创建成功，写入补偿删除 op 并回放
+          if (cancelledNow) {
+            if (account && serverId) {
+              await enqueueDeleteOp(account, {
+                entityId: String(serverId),
+                billId: serverId,
+                compensation: true,
+              });
+              await performSyncOfflineOps(account);
             }
             return;
           }
+
+          // 记录服务端 id，供撤销时补偿删除
+          if (serverId) {
+            serverIdByLocalIdRef.current.set(localId, serverId);
+          }
           await updateLocalBillStatus(localId, 'synced');
+
+          // 同步期间若被撤销，补写补偿删除并跳过回写
+          const cancelledAfter = account ? await isCancelled(account, localId) : false;
+          if (cancelledAfter) {
+            if (account && serverId) {
+              await enqueueDeleteOp(account, {
+                entityId: String(serverId),
+                billId: serverId,
+                compensation: true,
+              });
+              await performSyncOfflineOps(account);
+            }
+            return;
+          }
+
           // P3：记账成功后打卡（streak/里程碑）+ 预算超支轻提醒，不阻塞主流程
           runPostBillEffects(billData, showToast);
 
           if (res.data) {
             const matchedLocalId = res.data.client_local_id || localBill.localId;
-            const serverId = res.data.id;
-            // 记录服务端 id，供撤销时补偿删除
-            serverIdByLocalIdRef.current.set(localId, serverId);
-            if (!cancelledLocalIdsRef.current.has(localId)) {
-              // 避免这里触发重新渲染导致原组件销毁：如果 localId 和原本一致，直接复用
-              upsertLocalDataItem(
-                buildSubItemFromServer(res.data),
-                item => item.localId === matchedLocalId || item.localId === localBill.localId || item.id === serverId
-              );
-            }
+            // 避免这里触发重新渲染导致原组件销毁：如果 localId 和原本一致，直接复用
+            upsertLocalDataItem(
+              buildSubItemFromServer(res.data),
+              item => item.localId === matchedLocalId || item.localId === localBill.localId || item.id === serverId
+            );
           }
           
           if (loadingRef.current) {
             needsRefetchRef.current = true;
           }
         } else {
-          if (cancelledLocalIdsRef.current.has(localId)) return;
+          const account = await getActiveAccount();
+          const cancelledNow = account ? await isCancelled(account, localId) : false;
+          if (cancelledNow) return;
           await updateLocalBillStatus(localId, 'failed');
           showToast('账单保存失败,点击可重试');
           
@@ -1162,7 +1299,9 @@ const List = () => {
           }
         }
       } catch (error) {
-        if (cancelledLocalIdsRef.current.has(localBill.localId!)) return;
+        const account = await getActiveAccount();
+        const cancelledNow = account ? await isCancelled(account, localBill.localId!) : false;
+        if (cancelledNow) return;
         await updateLocalBillStatus(localBill.localId!, 'failed');
         showToast('账单保存失败,点击可重试');
         
@@ -1207,60 +1346,72 @@ const List = () => {
     setEditingId(null);
   };
 
-  // 乐观新增（本地 localId）删除：从本地列表 + 待同步列表彻底移除
+  // 乐观新增（本地 localId）删除：写入持久化墓碑 + 移除待同步项 + UI 移除
   const handleDeleteOptimisticBill = useCallback(
     async ({ localId }: { id: number; localId?: string }) => {
       if (!localId) return;
 
-      // 标记取消：避免后续 addBill 回写把它插回列表
-      cancelledLocalIdsRef.current.add(localId);
+      const serverId = serverIdByLocalIdRef.current.get(localId);
+      serverIdByLocalIdRef.current.delete(localId);
 
-      // 从待同步队列移除
       const account = await getActiveAccount();
       if (account) {
-        await removePendingBill(account, localId);
+        await cancelLocalAdd(account, localId);
+        // 若 add 已同步拿到 serverId，转为补偿删除 op
+        if (serverId) {
+          await enqueueDeleteOp(account, {
+            entityId: String(serverId),
+            billId: serverId,
+            compensation: true,
+          });
+        }
       }
 
-      // 从当前 UI 列表移除
-      setData(prevData => {
-        let removedItem: SubItem | undefined;
+      removeDataItems(item => item.localId === localId || (serverId != null && item.id === serverId));
 
-        const nextGroups: DailyBillGroup[] = prevData
-          .map(group => {
-            const filteredItems = group.items.filter(item => {
-              if (item.localId === localId) {
-                removedItem = item;
-                return false;
-              }
-              return true;
-            });
-
-            if (filteredItems.length === 0) return null;
-            return recalculateGroup(group.date, filteredItems);
-          })
-          .filter((g): g is DailyBillGroup => g !== null);
-
-        if (removedItem) {
-          const removedPayType = removedItem.payType;
-          const amountAbs = Math.abs(removedItem.rawAmount ?? removedItem.amount);
-
-          // 提前把值“拍扁”到闭包里，避免 TS 在 setSummary 回调中认为 removedItem 可能为 undefined
-          setSummary(prev => ({
-            totalExpense: prev.totalExpense - (removedPayType === '1' ? amountAbs : 0),
-            totalIncome: prev.totalIncome - (removedPayType === '2' ? amountAbs : 0),
-          }));
+      if (account && serverId) {
+        try {
+          await performSyncOfflineOps(account);
+        } catch (error) {
+          console.error('Failed to sync delete after local delete', error);
         }
-
-        return nextGroups;
-      });
+      }
     },
-    [recalculateGroup]
+    [performSyncOfflineOps, removeDataItems]
   );
+
+  // 服务端已有账单删除：写 delete op → 乐观移除 → 立即尝试同步
+  const handleDeleteServer = useCallback(async (serverId: number) => {
+    const account = await getActiveAccount();
+    let opPersisted = false;
+    if (account) {
+      try {
+        await enqueueDeleteOp(account, {
+          entityId: String(serverId),
+          billId: serverId,
+        });
+        opPersisted = true;
+      } catch (error) {
+        console.error('Failed to persist delete op', error);
+      }
+    }
+
+    removeDataItems(item => item.id === serverId);
+
+    if (account && opPersisted) {
+      try {
+        await performSyncOfflineOps(account);
+      } catch (error) {
+        console.error('Failed to sync delete op', error);
+      }
+    }
+  }, [performSyncOfflineOps, removeDataItems]);
 
   const onRefresh = useCallback(async () => {
     await fetchBills(true);
-    await retryFailedPendingBills();
-  }, [fetchBills, retryFailedPendingBills]);
+    await performSyncOfflineOps();
+    await fetchBills();
+  }, [fetchBills, performSyncOfflineOps]);
 
   const renderBillItem = useCallback(({ item }: { item: DailyBillGroup }) => (
     <BillGroupItem
@@ -1268,10 +1419,11 @@ const List = () => {
       highlightedLocalId={highlightedLocalId}
       onDeleteSuccess={onRefresh}
       onDelete={handleDeleteOptimisticBill}
+      onDeleteServer={handleDeleteServer}
       onEdit={handleEdit}
       onRetry={handleRetrySync}
     />
-  ), [highlightedLocalId, onRefresh, handleDeleteOptimisticBill, handleEdit, handleRetrySync]);
+  ), [highlightedLocalId, onRefresh, handleDeleteOptimisticBill, handleDeleteServer, handleEdit, handleRetrySync]);
 
   return (
     <View style={styles.root}>

@@ -38,6 +38,8 @@ export interface BillItemProps {
   onDeleteSuccess?: () => void;
   // 删除回调：用于处理“本地乐观数据”删除（避免误调用真实删除接口）
   onDelete?: (payload: { id: number; localId?: string; syncStatus?: 'syncing' | 'synced' | 'failed' }) => Promise<void> | void;
+  // 服务端已有账单删除回调：由父组件写入离线 delete op 并驱动列表更新
+  onDeleteServer?: (serverId: number) => Promise<void> | void;
   onEdit?: (id: number) => void;
   isLast?: boolean;
   // 同步状态相关
@@ -47,7 +49,7 @@ export interface BillItemProps {
   isHighlighted?: boolean;
 }
 
-const BillItem: React.FC<BillItemProps> = ({ id, type, typeId, icon, remark, amount, payType, onDeleteSuccess, onDelete, onEdit, isLast, syncStatus, localId, onRetry, isHighlighted }) => {
+const BillItem: React.FC<BillItemProps> = ({ id, type, typeId, icon, remark, amount, payType, onDeleteSuccess, onDelete, onDeleteServer, onEdit, isLast, syncStatus, localId, onRetry, isHighlighted }) => {
   const [deleting, setDeleting] = useState(false);
   const swipeableRef = useRef<SwipeableMethods>(null);
   // 高亮闪烁进度（0=正常背景，1=高亮背景），由 reanimated 在 UI 线程驱动
@@ -100,6 +102,13 @@ const BillItem: React.FC<BillItemProps> = ({ id, type, typeId, icon, remark, amo
         }
         await onDelete({ id, localId, syncStatus });
         // 仅关闭滑动组件：本地列表由父组件更新
+        swipeableRef.current?.close();
+        return;
+      }
+
+      // 服务端已有账单：优先走父组件统一离线删除管线
+      if (onDeleteServer) {
+        await onDeleteServer(id);
         swipeableRef.current?.close();
         return;
       }

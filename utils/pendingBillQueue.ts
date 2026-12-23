@@ -91,3 +91,10 @@ export function clearPendingBills(account: string): Promise<void> {
     await saveUserPendingBills(account, []);
   });
 }
+
+/**
+ * 复用模块级串行队列（供离线操作日志读写使用，避免跨模块并发写存储）
+ */
+export function enqueueQueued<T>(fn: () => Promise<T>): Promise<T> {
+  return enqueue(fn);
+}
