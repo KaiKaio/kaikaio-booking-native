@@ -41,11 +41,24 @@ export const MODE_LABELS: Record<RecurringMode, string> = {
 
 // 用户隔离的周期账单存储 key 前缀
 const RECURRING_BILLS_PREFIX = 'recurring_bills_user';
+// 待确认条目持久化 key 前缀（用户隔离）
+const PENDING_CONFIRMS_PREFIX = 'recurring_pending_confirms_user';
 // 单次运行最多补生成的期数，防止异常数据导致死循环
 const MAX_CATCHUP_PER_RUN = 36;
 
 export const getRecurringBillsKey = (account: string) =>
   `${RECURRING_BILLS_PREFIX}:${account}`;
+
+export const getPendingConfirmsKey = (account: string) =>
+  `${PENDING_CONFIRMS_PREFIX}:${account}`;
+
+// 待确认条目持久化结构：(billId, dueDate) 唯一
+export interface PendingConfirmEntry {
+  billId: string; // 周期账单配置 id
+  dueDate: string; // 账期日 YYYY-MM-DD
+  status: 'pending' | 'confirmed' | 'skipped';
+  updatedAt: number;
+}
 
 // ===== 日期工具（纯函数，便于单测） =====
 
@@ -170,6 +183,41 @@ export async function saveRecurringBills(
   bills: RecurringBill[]
 ): Promise<void> {
   await AsyncStorage.setItem(getRecurringBillsKey(account), JSON.stringify(bills));
+}
+
+export async function loadPendingConfirms(
+  account: string
+): Promise<PendingConfirmEntry[]> {
+  try {
+    const raw = await AsyncStorage.getItem(getPendingConfirmsKey(account));
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (entry): entry is PendingConfirmEntry =>
+        !!entry &&
+        typeof entry === 'object' &&
+        typeof entry.billId === 'string' &&
+        typeof entry.dueDate === 'string' &&
+        (entry.status === 'pending' ||
+          entry.status === 'confirmed' ||
+          entry.status === 'skipped') &&
+        typeof entry.updatedAt === 'number'
+    );
+  } catch (error) {
+    console.error('Failed to load pending recurring confirms', error);
+    return [];
+  }
+}
+
+export async function savePendingConfirms(
+  account: string,
+  entries: PendingConfirmEntry[]
+): Promise<void> {
+  await AsyncStorage.setItem(
+    getPendingConfirmsKey(account),
+    JSON.stringify(entries)
+  );
 }
 
 export async function upsertRecurringBill(

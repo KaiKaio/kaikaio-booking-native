@@ -2,12 +2,15 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 import { addBill } from '../services/bill';
 import {
+  PendingConfirmEntry,
   RecurringBill,
   advanceCycle,
   buildAddBillParams,
   collectDueDates,
+  loadPendingConfirms,
   loadRecurringBills,
   parseDateStr,
+  savePendingConfirms,
   saveRecurringBills,
   todayStr,
 } from '../services/recurringBills';
@@ -88,11 +91,33 @@ export function useRecurringBillRunner() {
       const bills = await loadRecurringBills(account);
       if (bills.length === 0) return;
 
+      const storedEntries = await loadPendingConfirms(account);
+      const pendingEntries: PendingConfirmEntry[] = storedEntries.map(e => ({
+        ...e,
+      }));
+      const pendingEntryKeys = new Set(
+        pendingEntries.map(e => `${e.billId}|${e.dueDate}`)
+      );
+
+      // 启动恢复：把上次未处理的确认项恢复进 state
+      const restoredItems: PendingRecurringItem[] = [];
+      for (const entry of pendingEntries) {
+        if (entry.status !== 'pending') continue;
+        const bill = bills.find(b => b.id === entry.billId);
+        if (!bill) continue;
+        const key = `${entry.billId}|${entry.dueDate}`;
+        if (restoredItems.some(it => `${it.bill.id}|${it.dueDate}` === key)) {
+          continue;
+        }
+        restoredItems.push({ bill, dueDate: entry.dueDate });
+      }
+
       const today = todayStr();
       const confirmItems: PendingRecurringItem[] = [];
-      let nextBills = bills.map(b => ({ ...b }));
+      const nextBills = bills.map(b => ({ ...b }));
       let silentCount = 0;
-      let changed = false;
+      let silentChanged = false;
+      let confirmsChanged = false;
 
       for (let i = 0; i < nextBills.length; i++) {
         const dueDates = collectDueDates(nextBills[i], today);
@@ -102,16 +127,31 @@ export function useRecurringBillRunner() {
           if (nextBills[i].mode === 'silent') {
             await generateBill(nextBills[i], dueDate, account);
             silentCount += 1;
+            nextBills[i] = advanceBill(nextBills[i], dueDate);
+            silentChanged = true;
           } else {
+            // 确认模式：不推进 nextDueDate，持久化 pending 条目
+            const key = `${nextBills[i].id}|${dueDate}`;
+            if (!pendingEntryKeys.has(key)) {
+              pendingEntryKeys.add(key);
+              pendingEntries.push({
+                billId: nextBills[i].id,
+                dueDate,
+                status: 'pending',
+                updatedAt: Date.now(),
+              });
+              confirmsChanged = true;
+            }
             confirmItems.push({ bill: nextBills[i], dueDate });
           }
-          // 无论哪种模式，都先推进到期日，避免重复处理
-          nextBills[i] = advanceBill(nextBills[i], dueDate);
         }
-        changed = true;
       }
 
-      if (changed) {
+      if (confirmsChanged) {
+        await savePendingConfirms(account, pendingEntries);
+      }
+      // 仅保存静默模式推进后的 bills
+      if (silentChanged) {
         await saveRecurringBills(account, nextBills);
       }
 
@@ -119,8 +159,17 @@ export function useRecurringBillRunner() {
         setSilentToast(`已自动生成 ${silentCount} 笔周期账单`);
         billRefreshBus.notify();
       }
-      if (confirmItems.length > 0) {
-        setPendingConfirms(confirmItems);
+      if (restoredItems.length > 0 || confirmItems.length > 0) {
+        setPendingConfirms(prev => {
+          const merged = new Map<string, PendingRecurringItem>();
+          for (const item of prev) {
+            merged.set(`${item.bill.id}|${item.dueDate}`, item);
+          }
+          for (const item of [...restoredItems, ...confirmItems]) {
+            merged.set(`${item.bill.id}|${item.dueDate}`, item);
+          }
+          return Array.from(merged.values());
+        });
       }
     } catch (error) {
       console.error('Recurring bill runner error', error);
@@ -137,7 +186,7 @@ export function useRecurringBillRunner() {
     return () => subscription.remove();
   }, [run]);
 
-  // 确认模式：用户确认生成全部待确认账单
+  // 确认模式：用户确认生成全部待确认账单（逐笔生成、逐笔落盘）
   const confirmAll = useCallback(async () => {
     const items = pendingConfirms;
     setPendingConfirms([]);
@@ -146,16 +195,94 @@ export function useRecurringBillRunner() {
     const account = await getActiveAccount();
     if (!account) return;
 
+    const storedEntries = await loadPendingConfirms(account);
+    const entries: PendingConfirmEntry[] = storedEntries.map(e => ({ ...e }));
+
     for (const item of items) {
       await generateBill(item.bill, item.dueDate, account);
+      const index = entries.findIndex(
+        e => e.billId === item.bill.id && e.dueDate === item.dueDate
+      );
+      const entry: PendingConfirmEntry = {
+        billId: item.bill.id,
+        dueDate: item.dueDate,
+        status: 'confirmed',
+        updatedAt: Date.now(),
+      };
+      if (index >= 0) {
+        entries[index] = entry;
+      } else {
+        entries.push(entry);
+      }
+      await savePendingConfirms(account, entries);
     }
+
+    // 推进对应配置的 nextDueDate（重新加载，避免覆盖并发修改）
+    const bills = await loadRecurringBills(account);
+    let billsChanged = false;
+    for (const item of items) {
+      const index = bills.findIndex(b => b.id === item.bill.id);
+      if (index < 0) continue;
+      bills[index] = advanceBill(bills[index], item.dueDate);
+      billsChanged = true;
+    }
+    if (billsChanged) {
+      await saveRecurringBills(account, bills);
+    }
+
+    // 清掉 pending 条目（confirmed/skipped 保留供审计）
+    await savePendingConfirms(
+      account,
+      entries.filter(e => e.status !== 'pending')
+    );
+
     billRefreshBus.notify();
   }, [pendingConfirms]);
 
-  // 确认模式：本次跳过（到期日已在 run 中推进，不会重复弹窗）
-  const skipAll = useCallback(() => {
+  // 确认模式：本次跳过（持久化 skipped 决策并推进到期日）
+  const skipAll = useCallback(async () => {
+    const items = pendingConfirms;
     setPendingConfirms([]);
-  }, []);
+    if (items.length === 0) return;
+
+    const account = await getActiveAccount();
+    if (!account) return;
+
+    const storedEntries = await loadPendingConfirms(account);
+    const entries: PendingConfirmEntry[] = storedEntries.map(e => ({ ...e }));
+    for (const item of items) {
+      const index = entries.findIndex(
+        e => e.billId === item.bill.id && e.dueDate === item.dueDate
+      );
+      const entry: PendingConfirmEntry = {
+        billId: item.bill.id,
+        dueDate: item.dueDate,
+        status: 'skipped',
+        updatedAt: Date.now(),
+      };
+      if (index >= 0) {
+        entries[index] = entry;
+      } else {
+        entries.push(entry);
+      }
+    }
+    await savePendingConfirms(
+      account,
+      entries.filter(e => e.status !== 'pending')
+    );
+
+    const bills = await loadRecurringBills(account);
+    let billsChanged = false;
+    for (const item of items) {
+      const index = bills.findIndex(b => b.id === item.bill.id);
+      if (index < 0) continue;
+      bills[index] = advanceBill(bills[index], item.dueDate);
+      billsChanged = true;
+    }
+    if (billsChanged) {
+      await saveRecurringBills(account, bills);
+    }
+  }, [pendingConfirms]);
 
   const clearSilentToast = useCallback(() => setSilentToast(null), []);
 
