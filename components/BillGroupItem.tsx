@@ -1,5 +1,5 @@
 import React, { createContext, useContext } from 'react';
-import { Text, StyleSheet } from 'react-native';
+import { View, Text, StyleSheet } from 'react-native';
 import Animated, { FadeInDown, FadeOut, LinearTransition } from 'react-native-reanimated';
 import BillItem from './BillItem';
 import { theme } from '@/theme';
@@ -87,7 +87,14 @@ const BillGroupItem: React.FC<BillGroupItemProps> = ({
 
 export type BillRow =
   | { kind: 'header'; key: string; date: string; total: number; income: number }
-  | { kind: 'item'; key: string; item: SubItem };
+  | {
+      kind: 'item';
+      key: string;
+      item: SubItem;
+      isFirstItem?: boolean;
+      isLastItem?: boolean;
+      isGroupLastRow?: boolean;
+    };
 
 export type BillRowProps = {
   row: BillRow;
@@ -130,16 +137,25 @@ const BillRowItemComponent: React.FC<BillRowProps> = ({ row, isHighlighted }) =>
 
   const subItem = row.item;
   return (
-    <BillItem
-      key={subItem.localId || subItem.id}
-      isHighlighted={isHighlighted}
-      onDeleteSuccess={actions?.onDeleteSuccess}
-      onDelete={actions?.onDelete}
-      onDeleteServer={actions?.onDeleteServer}
-      onEdit={actions?.onEdit}
-      onRetry={actions?.onRetry}
-      {...subItem}
-    />
+    <View
+      style={[
+        styles.rowCard,
+        row.isFirstItem && styles.rowCardFirst,
+        row.isGroupLastRow && styles.rowCardLast,
+      ]}
+    >
+      <BillItem
+        key={subItem.localId || subItem.id}
+        isHighlighted={isHighlighted}
+        isLast={row.isLastItem}
+        onDeleteSuccess={actions?.onDeleteSuccess}
+        onDelete={actions?.onDelete}
+        onDeleteServer={actions?.onDeleteServer}
+        onEdit={actions?.onEdit}
+        onRetry={actions?.onRetry}
+        {...subItem}
+      />
+    </View>
   );
 };
 
@@ -178,6 +194,19 @@ const styles = StyleSheet.create({
     borderTopLeftRadius: 12,
     borderTopRightRadius: 12,
     elevation: 2,
+  },
+  rowCard: {
+    marginHorizontal: theme.spacing.md,
+    overflow: 'hidden',
+    elevation: 2,
+  },
+  rowCardFirst: {
+    borderTopLeftRadius: 12,
+    borderTopRightRadius: 12,
+  },
+  rowCardLast: {
+    borderBottomLeftRadius: 12,
+    borderBottomRightRadius: 12,
   },
 });
 

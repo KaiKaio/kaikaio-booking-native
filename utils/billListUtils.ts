@@ -197,11 +197,15 @@ export const buildFlatRows = (data: DailyBillGroup[]): BillRow[] => {
       total: group.total,
       income: group.income,
     });
-    group.items.forEach(subItem => {
+    group.items.forEach((subItem, index) => {
+      const isLast = index === group.items.length - 1;
       rows.push({
         kind: 'item',
         key: `item:${subItem.localId || subItem.id}`,
         item: subItem,
+        isFirstItem: index === 0,
+        isLastItem: isLast,
+        isGroupLastRow: isLast,
       });
     });
   });

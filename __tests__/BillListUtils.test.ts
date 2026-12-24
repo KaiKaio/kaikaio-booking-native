@@ -237,10 +237,56 @@ describe('BillListUtils', () => {
       total: 30,
       income: 10,
     });
-    expect(rows[1].key).toBe('item:local_a');
-    expect(rows[2].key).toBe('item:2');
-    expect(rows[3].key).toBe('header:2026-12-01');
-    expect(rows[4].key).toBe('item:3');
+    expect(rows[1]).toMatchObject({
+      kind: 'item',
+      key: 'item:local_a',
+      isFirstItem: true,
+      isLastItem: false,
+      isGroupLastRow: false,
+    });
+    expect(rows[2]).toMatchObject({
+      kind: 'item',
+      key: 'item:2',
+      isFirstItem: false,
+      isLastItem: true,
+      isGroupLastRow: true,
+    });
+    expect(rows[3]).toMatchObject({ kind: 'header', key: 'header:2026-12-01' });
+    expect(rows[3]).not.toHaveProperty('isFirstItem');
+    expect(rows[4]).toMatchObject({
+      kind: 'item',
+      key: 'item:3',
+      isFirstItem: true,
+      isLastItem: true,
+      isGroupLastRow: true,
+    });
+  });
+
+  it('buildFlatRows 单 item 组的 item 行三个位置字段全为 true', () => {
+    const rows = buildFlatRows([
+      {
+        date: '2026-12-05',
+        total: 10,
+        income: 0,
+        items: [makeItem({ id: 9, localId: 'local_single', date: '2026-12-05' })],
+      },
+    ]);
+
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toEqual({
+      kind: 'header',
+      key: 'header:2026-12-05',
+      date: '2026-12-05',
+      total: 10,
+      income: 0,
+    });
+    expect(rows[1]).toMatchObject({
+      kind: 'item',
+      key: 'item:local_single',
+      isFirstItem: true,
+      isLastItem: true,
+      isGroupLastRow: true,
+    });
   });
 
   it('optimisticAddBill 生成负 id、syncing 状态与 retryParams', () => {

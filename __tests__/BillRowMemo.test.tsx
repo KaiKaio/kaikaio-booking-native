@@ -1,4 +1,5 @@
 import React from 'react';
+import { StyleSheet } from 'react-native';
 import TestRenderer, { act } from 'react-test-renderer';
 
 import { BillRowItem, BillRowActionsProvider } from '../components/BillGroupItem';
@@ -261,6 +262,63 @@ describe('BillRowMemo', () => {
     expect(state.lastProps.onDeleteServer).toBe(actions.onDeleteServer);
     expect(state.lastProps.onEdit).toBe(actions.onEdit);
     expect(state.lastProps.onRetry).toBe(actions.onRetry);
+
+    await act(async () => { renderer.unmount(); });
+  });
+
+  it('isGroupLastRow 行向 BillItem 透传 isLast', async () => {
+    const state = createMockState();
+    (global as any).__billItemMock = state;
+
+    const lastRow: BillRow = {
+      kind: 'item',
+      key: 'item:local_a',
+      item: baseItem,
+      isFirstItem: false,
+      isLastItem: true,
+      isGroupLastRow: true,
+    };
+
+    let renderer!: TestRenderer.ReactTestRenderer;
+    await act(async () => {
+      renderer = TestRenderer.create(<BillRowItem row={lastRow} />);
+    });
+
+    expect(state.renderCount).toBe(1);
+    expect(state.lastProps.isLast).toBe(true);
+
+    await act(async () => { renderer.unmount(); });
+  });
+
+  it('首行与组尾行外层收口容器带对应圆角样式', async () => {
+    const cardRow: BillRow = {
+      kind: 'item',
+      key: 'item:local_a',
+      item: baseItem,
+      isFirstItem: true,
+      isLastItem: true,
+      isGroupLastRow: true,
+    };
+
+    let renderer!: TestRenderer.ReactTestRenderer;
+    await act(async () => {
+      renderer = TestRenderer.create(<BillRowItem row={cardRow} />);
+    });
+    await flush();
+
+    const cardNodes = renderer.root.findAll(
+      (n: any) =>
+        n.props?.style &&
+        StyleSheet.flatten(n.props.style)?.overflow === 'hidden'
+    );
+    expect(cardNodes.length).toBeGreaterThan(0);
+    expect(StyleSheet.flatten(cardNodes[0].props.style)).toMatchObject({
+      borderTopLeftRadius: 12,
+      borderTopRightRadius: 12,
+      borderBottomLeftRadius: 12,
+      borderBottomRightRadius: 12,
+      elevation: 2,
+    });
 
     await act(async () => { renderer.unmount(); });
   });
