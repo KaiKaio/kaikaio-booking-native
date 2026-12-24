@@ -17,6 +17,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import Carousel from 'react-native-reanimated-carousel';
 import { useCategory } from '../context/CategoryContext';
+import type { Category } from '@/types/category';
 import CategoryIcon from './CategoryIcon';
 import DatePicker from './DatePicker';
 import Keypad from './Keypad';
@@ -61,7 +62,7 @@ export function defaultCategoryFor(
 
 const BillForm = forwardRef<BillFormRef, BillFormProps>(({ onSubmit, onBatchSubmitted }, ref) => {
   const insets = useSafeAreaInsets();
-  const { categories } = useCategory();
+  const { categories, refreshCategories } = useCategory();
   const [visible, setVisible] = useState(false);
   const [editData, setEditData] = useState<BillData | undefined>(undefined);
   // 预填模式：只填充表单初始值，不作为编辑（如剪贴板自动识别导入）
@@ -77,9 +78,9 @@ const BillForm = forwardRef<BillFormRef, BillFormProps>(({ onSubmit, onBatchSubm
   
   // Form State
   const [amountStr, setAmountStr] = useState('0');
-  const [category, setCategory] = useState(categories[0]);
+  const [category, setCategory] = useState<Category | undefined>(categories[0]);
   // 跟踪当前选中分类的 ref，供事件回调用最新值
-  const categoryRef = useRef(category);
+  const categoryRef = useRef<Category | undefined>(category);
   // 同时更新 state 与 ref
   const setCategoryBoth = useCallback((c: any) => {
     categoryRef.current = c;
@@ -92,6 +93,7 @@ const BillForm = forwardRef<BillFormRef, BillFormProps>(({ onSubmit, onBatchSubm
   const [initialized, setInitialized] = useState(false);   // 当前打开周期内表单是否已初始化
   const activeTypeRef = useRef(activeType);               // 打开 effect 读取当前类型，避免把 activeType 放进依赖
   const formDirtyRef = useRef(false);                     // 打开后用户是否改过金额/备注
+  const categoryTouchedRef = useRef(false);               // 用户手动点过分类（或编辑模式带分类进来）
 
   const [isRemarkInputFocused, setIsRemarkInputFocused] = useState(false);
   
@@ -231,6 +233,7 @@ const BillForm = forwardRef<BillFormRef, BillFormProps>(({ onSubmit, onBatchSubm
 
     // 每次打开重置连记批次；编辑账单时不进入连记模式
     setBatchBills([]);
+    categoryTouchedRef.current = false;
     if (editData) setContinuousMode(false);
 
     const currentType = activeTypeRef.current;
@@ -241,6 +244,7 @@ const BillForm = forwardRef<BillFormRef, BillFormProps>(({ onSubmit, onBatchSubm
       // Find category by ID if possible, otherwise name
       const cat = categories.find(c => c.id === initData.category || c.name === initData.categoryName) || categories[0];
       setCategoryBoth(cat);
+      categoryTouchedRef.current = true;
       setActiveType(cat?.type || initData.type);
       activeTypeRef.current = cat?.type || initData.type;
       setDate(new Date(initData.date));
@@ -327,10 +331,10 @@ const BillForm = forwardRef<BillFormRef, BillFormProps>(({ onSubmit, onBatchSubm
   // 分类晚到 / 刷新时的安全补位（只补位、不重置）
   useEffect(() => {
     if (!visible || !initialized) return;
-    if (formDirtyRef.current) return; // 用户已在填写，绝不覆盖
+    if (categoryTouchedRef.current) return; // 用户已手动选过分类，绝不覆盖
     if (!categories.length) return;
     // 仅当当前选中分类与 activeType 不一致时才补位（含未选中任何分类的情况）
-    if (!category || category.type !== activeTypeRef.current) {
+    if (category?.type !== activeTypeRef.current) {
       const def = defaultCategoryFor(activeTypeRef.current, categories, usageMap);
       if (def) setCategoryBoth(def);
     }
@@ -342,7 +346,13 @@ const BillForm = forwardRef<BillFormRef, BillFormProps>(({ onSubmit, onBatchSubm
     if (isSubmittingRef.current && !continuousMode) {
       return;
     }
-    
+
+    // 分类未就绪（列表为空且未选中分类）：提示并拦截，避免访问 undefined 崩溃
+    if (!category || typeof category.id !== 'number') {
+      Alert.alert('提示', '暂无可用分类，请先新建分类');
+      return;
+    }
+
     const amount = parseFloat(amountStr);
     if (amount <= 0) {
       Alert.alert('提示', '是不是忘了输入金额？');
@@ -479,7 +489,11 @@ const BillForm = forwardRef<BillFormRef, BillFormProps>(({ onSubmit, onBatchSubm
                   </Text>
                 </TouchableOpacity>
               )}
-              <TouchableOpacity onPress={handleSubmit}>
+              <TouchableOpacity
+                onPress={handleSubmit}
+                disabled={!category}
+                style={!category && { opacity: 0.4 }}
+              >
                 <Text style={styles.submitBtn}>
                   {continuousMode && !editData ? '记入' : '完成'}
                 </Text>
@@ -513,7 +527,8 @@ const BillForm = forwardRef<BillFormRef, BillFormProps>(({ onSubmit, onBatchSubm
 
           {/* Category Selection */}
           <View style={styles.categoryContainer}>
-            {categoryPages.length > 0 && (
+            {/* categoryPages 始终包含「管理」占位项，空分类时以 categories.length 判定空态 */}
+            {categories.length > 0 ? (
               <Carousel
                 width={windowWidth}
                 height={240}
@@ -532,6 +547,7 @@ const BillForm = forwardRef<BillFormRef, BillFormProps>(({ onSubmit, onBatchSubm
                               navigate('CategoryEdit', { type: activeType });
                             }, 300);
                           } else {
+                            categoryTouchedRef.current = true;
                             setCategoryBoth(cat);
                           }
                         }}
@@ -564,6 +580,24 @@ const BillForm = forwardRef<BillFormRef, BillFormProps>(({ onSubmit, onBatchSubm
                 pagingEnabled
                 snapEnabled
               />
+            ) : (
+              <View style={styles.categoryEmpty}>
+                <Text style={styles.categoryEmptyText}>暂无分类</Text>
+                <View style={styles.categoryEmptyActions}>
+                  <TouchableOpacity style={styles.categoryEmptyBtn} onPress={() => refreshCategories()}>
+                    <Text style={styles.categoryEmptyBtnText}>重试</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    style={styles.categoryEmptyBtn}
+                    onPress={() => {
+                      Keyboard.dismiss();
+                      navigate('CategoryEdit', { type: activeType });
+                    }}
+                  >
+                    <Text style={styles.categoryEmptyBtnText}>新建分类</Text>
+                  </TouchableOpacity>
+                </View>
+              </View>
             )}
           </View>
 
@@ -725,6 +759,11 @@ const styles = StyleSheet.create({
     paddingHorizontal: 8,
     paddingVertical: 8,
   },
+  categoryEmpty: { flex: 1, justifyContent: 'center', alignItems: 'center', padding: 16 },
+  categoryEmptyText: { fontSize: 14, color: theme.colors.text.placeholder, marginBottom: 12 },
+  categoryEmptyActions: { flexDirection: 'row', gap: 12 },
+  categoryEmptyBtn: { paddingHorizontal: 16, paddingVertical: 8, borderWidth: 1, borderColor: theme.colors.primary, borderRadius: 16 },
+  categoryEmptyBtnText: { fontSize: 14, color: theme.colors.primary, fontWeight: '500' },
   typeTabContainer: {
     flexDirection: 'row',
     justifyContent: 'flex-end',
