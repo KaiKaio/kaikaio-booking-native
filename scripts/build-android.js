@@ -53,6 +53,16 @@ function main() {
 
   loadEnvFile(path.join(rootDir, '.env'));
 
+  // 本机 Android SDK 仅安装 CMake 3.31.6，避免 react-native-worklets 默认要求 3.22.1
+  // 本次构建不做 Sentry sourcemap 上传，跳过 sentry-cli 上传任务
+  applyEnvValues(
+    {
+      CMAKE_VERSION: '3.31.6',
+      SENTRY_DISABLE_AUTO_UPLOAD: 'true',
+    },
+    process.env
+  );
+
   try {
     const appJson = JSON.parse(fs.readFileSync(path.join(rootDir, 'app.json'), 'utf8'));
     warnIfDefaultPackageName(appJson);
