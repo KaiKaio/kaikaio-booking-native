@@ -4,7 +4,9 @@ import Constants from 'expo-constants';
 
 // ===== 本地崩溃/异常日志 =====
 //
-// 捕获 JS 层致命错误（渲染异常、未捕获的 Promise rejection），
+// 捕获 JS 层两类未处理异常：
+// - ErrorUtils 全局处理器：未被 ErrorBoundary 捕获的全局错误
+// - 全局 unhandledrejection 事件：未捕获的 Promise rejection（运行时支持该事件时）
 // 滚动写入 AsyncStorage，供 DebugTools 页「崩溃日志」查看，便于追查偶发闪退。
 // 注意：只能覆盖 JS 层异常；原生层崩溃（ObjC/Swift/Java 层）需接入 Sentry 等工具。
 
@@ -72,6 +74,11 @@ function describeError(error: unknown): { message: string; stack?: string } {
   }
 }
 
+interface UnhandledRejectionEventLike {
+  reason?: unknown;
+  preventDefault?: () => void;
+}
+
 /**
  * 安装全局异常捕获（在入口文件尽早调用一次）：
  * - ErrorUtils 全局处理器：未被 ErrorBoundary 捕获的渲染/事件错误
@@ -89,13 +96,13 @@ export function initCrashLogger(): void {
     }
   });
 
-  const tracking = require('promise/setimmediate/rejection-tracking');
-  const previousOnUnhandled = tracking._onUnhandled;
-  tracking._onUnhandled = (id: number, error: unknown) => {
-    const { message, stack } = describeError(error);
-    void recordCrash({ kind: 'promise', message, stack });
-    if (typeof previousOnUnhandled === 'function') {
-      previousOnUnhandled(id, error);
-    }
-  };
+  // 未捕获 Promise rejection：优先使用平台公开的 unhandledrejection 事件；
+  // 若运行时没有该事件（如 Hermes 未提供 addEventListener），静默跳过不注册、不报错。
+  if (typeof globalAny.addEventListener === 'function') {
+    globalAny.addEventListener('unhandledrejection', (event: UnhandledRejectionEventLike) => {
+      const { message, stack } = describeError(event?.reason);
+      void recordCrash({ kind: 'promise', message, stack });
+      event?.preventDefault?.();
+    });
+  }
 }

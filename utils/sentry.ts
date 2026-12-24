@@ -13,9 +13,15 @@ export { hashUserIdentifier } from './sentryRedaction';
 // 导航面包屑集成：需传入 Sentry.init，并在 App 的 NavigationContainer onReady 时绑定
 export const sentryNavigationIntegration = Sentry.reactNavigationIntegration();
 
-// 用户反馈集成：「我的 → 意见反馈」唤起官方反馈表单，
-// 提交后自动关联当前 scope 的错误事件、面包屑与 tags，出现在 Sentry Feedback 页面
-const sentryFeedbackIntegration = Sentry.feedbackIntegration({
+type FeedbackIntegrationInitOptions = NonNullable<Parameters<typeof Sentry.feedbackIntegration>[0]>;
+type FeedbackWidgetOptions = Omit<
+  FeedbackIntegrationInitOptions,
+  'buttonOptions' | 'screenshotButtonOptions' | 'colorScheme' | 'themeLight' | 'themeDark'
+>;
+
+// 反馈表单共享配置：feedbackIntegration 与 App 内独立渲染的 FeedbackWidget 共用同一份文案/选项，
+// 避免两处漂移；buttonOptions/screenshotButtonOptions/colorScheme/theme* 属集成层字段，不在此列。
+export const sentryFeedbackWidgetOptions: FeedbackWidgetOptions = {
   // 关闭 Sentry 品牌露出，保持 App 内视觉统一
   showBranding: false,
   // 姓名走 Sentry.setUser 的用户上下文，不再让用户手填；邮箱保留为可选联系方式
@@ -55,17 +61,42 @@ const sentryFeedbackIntegration = Sentry.feedbackIntegration({
   emailError: '邮箱格式不正确',
   captureScreenshotError: '截图获取失败，请重试',
   genericError: '提交失败，请稍后重试',
-});
+};
+
+// 用户反馈集成：「我的 → 意见反馈」唤起官方反馈表单，
+// 提交后自动关联当前 scope 的错误事件、面包屑与 tags，出现在 Sentry Feedback 页面
+const sentryFeedbackIntegration = Sentry.feedbackIntegration(sentryFeedbackWidgetOptions);
 
 // Sentry 是否可用（DSN 已配置），用于控制反馈入口的显隐
 export function isSentryEnabled(): boolean {
   return !!process.env.EXPO_PUBLIC_SENTRY_DSN;
 }
 
-// 唤起 Sentry 官方反馈表单；需 App 根节点已挂载 FeedbackWidgetProvider
+type FeedbackToggleListener = () => void;
+const feedbackToggleListeners = new Set<FeedbackToggleListener>();
+
+// 注册反馈表单唤起回调（由 App 挂载 FeedbackWidget 后调用），返回取消注册函数
+export function registerFeedbackToggle(listener: FeedbackToggleListener): () => void {
+  feedbackToggleListeners.add(listener);
+  return () => {
+    feedbackToggleListeners.delete(listener);
+  };
+}
+
+// 触发所有反馈表单唤起回调；没有订阅者时返回 false，供调用方回落 SDK 全局方法
+export function requestShowFeedback(): boolean {
+  if (feedbackToggleListeners.size === 0) return false;
+  feedbackToggleListeners.forEach((listener) => listener());
+  return true;
+}
+
+// 唤起反馈表单：优先触发 App 内挂载的 FeedbackWidget；
+// 尚无订阅者时回落 Sentry.showFeedbackWidget()（未初始化 Manager 时仅 warn 不弹窗）
 export function showSentryFeedback(): void {
   if (!isSentryEnabled()) return;
-  Sentry.showFeedbackWidget();
+  if (!requestShowFeedback()) {
+    Sentry.showFeedbackWidget();
+  }
 }
 
 export function initSentry(): void {

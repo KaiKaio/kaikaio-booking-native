@@ -240,6 +240,7 @@ jest.mock('@sentry/react-native', () => ({
   captureException: jest.fn(),
   captureMessage: jest.fn(),
   showFeedbackWidget: jest.fn(),
+  FeedbackWidget: () => null,
   // 性能埋点（perfTracing）依赖的 span API：透传回调 / 返回空 span
   startSpan: jest.fn((_ctx, fn) => fn()),
   startSpanManual: jest.fn((_ctx, fn) => fn()),
@@ -249,12 +250,6 @@ jest.mock('@sentry/react-native', () => ({
     setAttribute: jest.fn(),
   })),
   setMeasurement: jest.fn(),
-}));
-
-// Mock @sentry/react-native 的反馈弹窗载体：深层路径为 ESM 源码，jest 默认不转译
-// node_modules 下的 @sentry，且根 mock 覆盖不到子路径导入。
-jest.mock('@sentry/react-native/dist/js/feedback/FeedbackWidgetProvider', () => ({
-  FeedbackWidgetProvider: ({ children }) => children,
 }));
 
 // Mock expo-secure-store（包内无官方 mock，手写内存实现）

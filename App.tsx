@@ -1,5 +1,5 @@
 import React from 'react';
-import { StyleSheet } from 'react-native';
+import { Modal, StyleSheet } from 'react-native';
 import Constants from 'expo-constants';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
@@ -25,9 +25,12 @@ import { CategoryProvider } from './context/CategoryContext';
 import { UserProvider } from './context/UserContext';
 import { useReminderScheduler } from './hooks/useReminderScheduler';
 import ErrorBoundary from './components/ErrorBoundary';
-import { sentryNavigationIntegration } from './utils/sentry';
-// Sentry 反馈表单的渲染载体：挂载后 showFeedbackWidget() 才能唤起弹窗（SDK 根导出未包含，走包内路径）
-import { FeedbackWidgetProvider } from '@sentry/react-native/dist/js/feedback/FeedbackWidgetProvider';
+import { FeedbackWidget } from '@sentry/react-native';
+import {
+  registerFeedbackToggle,
+  sentryFeedbackWidgetOptions,
+  sentryNavigationIntegration,
+} from './utils/sentry';
 
 const Stack = createNativeStackNavigator<RootStackParamList>();
 
@@ -55,6 +58,11 @@ function AuthLoading({ navigation }: { navigation: NativeStackNavigationProp<any
 function App() {
   console.log('App is running with Expo support!', Constants.deviceName);
 
+  const [feedbackVisible, setFeedbackVisible] = React.useState(false);
+
+  // 「我的 → 意见反馈」触发时由 utils/sentry 通知打开 App 内挂载的 FeedbackWidget
+  React.useEffect(() => registerFeedbackToggle(() => setFeedbackVisible(true)), []);
+
   // 同步每晚记账提醒的本地通知计划
   useReminderScheduler();
 
@@ -64,7 +72,6 @@ function App() {
 
   return (
     <ErrorBoundary onRelogin={() => resetToLogin()}>
-    <FeedbackWidgetProvider>
     <GestureHandlerRootView style={styles.container}>
       <SafeAreaProvider>
         <CategoryProvider>
@@ -140,7 +147,19 @@ function App() {
         </CategoryProvider>
       </SafeAreaProvider>
     </GestureHandlerRootView>
-    </FeedbackWidgetProvider>
+    {feedbackVisible && (
+      <Modal
+        visible
+        transparent
+        animationType="fade"
+        onRequestClose={() => setFeedbackVisible(false)}
+      >
+        <FeedbackWidget
+          {...sentryFeedbackWidgetOptions}
+          onFormClose={() => setFeedbackVisible(false)}
+        />
+      </Modal>
+    )}
     </ErrorBoundary>
   );
 }
