@@ -34,6 +34,21 @@ function extractOrigin(fullUrl: string): string | null {
   return `${scheme}://${authority}`;
 }
 
+/**
+ * 解析并校验请求地址：绝对 URL 必须与当前服务器同源，相对路径拼到当前 baseUrl。
+ * 抛错文案保持不变（'请求地址与当前服务器不一致' / getApiUrl 自身校验错误）。
+ */
+export function resolveRequestUrl(url: string): string {
+  if (url.startsWith('http')) {
+    const urlOrigin = extractOrigin(url);
+    if (!urlOrigin || urlOrigin !== getBaseUrl()) {
+      throw new Error('请求地址与当前服务器不一致');
+    }
+    return url;
+  }
+  return getApiUrl(url);
+}
+
 const REFRESH_TIMEOUT = 10000;
 
 let isRefreshing = false;
@@ -115,6 +130,9 @@ export default async function request(url: string, options: any = {}) {
     throw new Error('SERVER_NOT_CONFIGURED');
   }
 
+  // 先解析并校验请求地址，再读取 token 并组装 Authorization 头
+  const fullUrl = resolveRequestUrl(url);
+
   const token = await getAuthToken();
 
   const defaultHeaders = {
@@ -126,17 +144,6 @@ export default async function request(url: string, options: any = {}) {
     ...options,
     headers: defaultHeaders,
   };
-
-  let fullUrl: string;
-  if (url.startsWith('http')) {
-    const urlOrigin = extractOrigin(url);
-    if (!urlOrigin || urlOrigin !== getBaseUrl()) {
-      throw new Error('请求地址与当前服务器不一致');
-    }
-    fullUrl = url;
-  } else {
-    fullUrl = getApiUrl(url);
-  }
 
   const timeout = options.timeout || 10000; // 默认超时时间 10 秒
   const controller = new AbortController();
@@ -168,20 +175,10 @@ export default async function request(url: string, options: any = {}) {
 
         // 刷新成功
         if (refreshResult === 'ok') {
+          // 刷新重试时先解析并校验地址，再重新取 token 并拼头
+          const retryFullUrl = resolveRequestUrl(url);
           // 更新本地存储 Token
           const newToken = await getAuthToken();
-
-          // 刷新重试时重新取 token 和 fullUrl
-          let retryFullUrl: string;
-          if (url.startsWith('http')) {
-            const retryOrigin = extractOrigin(url);
-            if (!retryOrigin || retryOrigin !== getBaseUrl()) {
-              throw new Error('请求地址与当前服务器不一致');
-            }
-            retryFullUrl = url;
-          } else {
-            retryFullUrl = getApiUrl(url);
-          }
 
           // 重试构建 - 请求头
           const retryHeaders = {
