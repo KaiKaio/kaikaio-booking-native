@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, ReactNode, useEffect } from 'react';
+import React, { createContext, useContext, useState, ReactNode, useEffect, useCallback, useMemo } from 'react';
 import { Category } from '../types/category';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { LoadingScreen } from '../components/LoadingScreen';
@@ -24,7 +24,7 @@ export const CategoryProvider: React.FC<{ children: ReactNode }> = ({ children }
   const [categories, setCategories] = useState<Category[]>(DEFAULT_CATEGORIES);
   const [isReady, setIsReady] = useState(false);
 
-  const refreshCategories = async () => {
+  const refreshCategories = useCallback(async () => {
     try {
       const token = await getAuthToken();
       if (!token) {
@@ -56,7 +56,7 @@ export const CategoryProvider: React.FC<{ children: ReactNode }> = ({ children }
     } finally {
       setIsReady(true);
     }
-  };
+  }, []);
 
   useEffect(() => {
     const initializeCategories = async () => {
@@ -88,30 +88,35 @@ export const CategoryProvider: React.FC<{ children: ReactNode }> = ({ children }
     };
 
     initializeCategories();
-  }, []);
+  }, [refreshCategories]);
 
-  const getCategoryIcon = (name: string) => {
+  const getCategoryIcon = useCallback((name: string) => {
     const category = categories.find(c => c.name === name);
     return category ? category.icon : '💰';
-  };
+  }, [categories]);
 
-  const getCategoryName = (id: number) => {
+  const getCategoryName = useCallback((id: number) => {
     const category = categories.find(c => c.id === id);
     return category ? category.name : '其他';
-  };
+  }, [categories]);
 
-  const getCategoryItem = (id: number) => {
+  const getCategoryItem = useCallback((id: number) => {
     const category = categories.find(c => c.id === id);
     return category ? category : null;
-  };
+  }, [categories]);
 
-  const resetCategories = () => {
+  const resetCategories = useCallback(() => {
     setCategories(DEFAULT_CATEGORIES);
     setIsReady(true);
-  };
+  }, []);
+
+  const value = useMemo(
+    () => ({ categories, getCategoryIcon, getCategoryName, getCategoryItem, refreshCategories, resetCategories, isReady }),
+    [categories, getCategoryIcon, getCategoryName, getCategoryItem, refreshCategories, resetCategories, isReady],
+  );
 
   return (
-    <CategoryContext.Provider value={{ categories, getCategoryIcon, getCategoryName, getCategoryItem, refreshCategories, resetCategories, isReady }}>
+    <CategoryContext.Provider value={value}>
       {isReady ? children : <LoadingScreen />}
     </CategoryContext.Provider>
   );
