@@ -5,9 +5,7 @@ import {
   StyleSheet,
   TouchableOpacity,
   Alert,
-  ActivityIndicator,
-  ToastAndroid,
-  Platform
+  ActivityIndicator
 } from 'react-native';
 import Animated, {
   FadeInDown,
@@ -26,6 +24,7 @@ import { deleteBill } from '../services/bill';
 import { cleanRecurringRemark } from '../services/recurringBills';
 import { theme } from '@/theme';
 import { useCategory } from '../context/CategoryContext';
+import { showToast } from '../utils/toast';
 
 export interface BillItemProps {
   id: number;
@@ -127,14 +126,6 @@ const BillItem: React.FC<BillItemProps> = ({ id, type, typeId, icon, remark, amo
       console.error(error);
     } finally {
       setDeleting(false);
-    }
-  };
-
-  const showToast = (message: string) => {
-    if (Platform.OS === 'android') {
-      ToastAndroid.show(message, ToastAndroid.SHORT);
-    } else {
-      Alert.alert('提示', message);
     }
   };
 

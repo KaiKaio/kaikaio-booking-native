@@ -1,5 +1,5 @@
 import type { BillRow, DailyBillGroup, SubItem } from '../components/BillGroupItem';
-import type { BillData } from '../components/BillForm';
+import type { BillData } from '../types/bill';
 import type { BillDetail, DailyBill } from '../types/bill';
 import type { Category } from '../types/category';
 

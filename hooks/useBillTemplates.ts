@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
-import type { BillData } from '../components/BillForm';
+import type { BillData } from '../types/bill';
 import type { Category } from '../types/category';
 import { getActiveAccount } from '../utils/storage';
 import {

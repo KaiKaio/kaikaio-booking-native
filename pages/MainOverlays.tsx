@@ -1,23 +1,16 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Alert, AppState, Platform, ToastAndroid } from 'react-native';
+import { Alert, AppState } from 'react-native';
 import { useAutoBookkeeping, ignoreAutoBill } from '../hooks/useAutoBookkeeping';
 import { useRecurringBillRunner } from '../hooks/useRecurringBillRunner';
 import { useMissedRecordReminder } from '../hooks/useMissedRecordReminder';
 import { useConfigSync } from '../hooks/useConfigSync';
 import { CYCLE_LABELS } from '../services/recurringBills';
 import { navigate } from '../utils/navigationRef';
+import { showToast } from '../utils/toast';
 import ConfirmDialog, { ConfirmDialogConfig } from '../components/ConfirmDialog';
 
 // 后台连续收到多笔支付通知时，最多排队展示的弹窗数量
 const MAX_PENDING_BILL_DIALOGS = 10;
-
-const showToast = (message: string) => {
-  if (Platform.OS === 'android') {
-    ToastAndroid.show(message, ToastAndroid.SHORT);
-  } else {
-    Alert.alert('提示', message);
-  }
-};
 
 const MainOverlays = () => {
   // P3 本地配置云端同步：周期账单/模板/提醒设置（启动/回前台/变更时同步）

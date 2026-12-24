@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback, useRef, useMemo } from 'react';
-import { View, Text, StyleSheet, FlatList, TouchableOpacity, ActivityIndicator, Alert, Platform, ToastAndroid } from 'react-native';
+import { View, Text, StyleSheet, FlatList, TouchableOpacity, ActivityIndicator, Alert } from 'react-native';
 import Animated, { FadeIn, FadeInDown, FadeOut, FadeOutDown, useAnimatedStyle, useSharedValue, withSpring } from 'react-native-reanimated';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -7,7 +7,8 @@ import { useRoute, RouteProp, useNavigation } from '@react-navigation/native';
 import type { BottomTabNavigationProp } from '@react-navigation/bottom-tabs';
 import MonthYearPicker from '../components/MonthYearPicker';
 import TypePicker from '../components/TypePicker';
-import BillForm, { BillData, BillFormRef } from '../components/BillForm';
+import BillForm, { BillFormRef } from '../components/BillForm';
+import type { BillData } from '../types/bill';
 import {
   BillRowItem,
   BillRowActionsProvider,
@@ -53,6 +54,7 @@ import { useBillListData } from '../hooks/useBillListData';
 import { usePendingBillQueue } from '../hooks/usePendingBillQueue';
 import { useUndoToast } from '../hooks/useUndoToast';
 import { useBillTemplates } from '../hooks/useBillTemplates';
+import { showToast } from '../utils/toast';
 import { useAutoBillRoute } from '../hooks/useAutoBillRoute';
 import BillListHeader from '../components/BillListHeader';
 import TemplateBar from '../components/TemplateBar';
@@ -79,14 +81,6 @@ const List = () => {
   const flatListRef = useRef<FlatList>(null);
   const billFormRef = useRef<BillFormRef>(null);
   const [editingId, setEditingId] = useState<number | null>(null);
-
-  const showToast = useCallback((message: string) => {
-    if (Platform.OS === 'android') {
-      ToastAndroid.show(message, ToastAndroid.SHORT);
-    } else {
-      Alert.alert('提示', message);
-    }
-  }, []);
 
   // ===== 快捷模板（一键记账） =====
   const { templates, reloadTemplates, saveBillAsTemplate } = useBillTemplates(categories, showToast);
@@ -281,7 +275,7 @@ const List = () => {
         showToast('撤销未完成，将在稍后自动重试');
       }
     }
-  }, [performSyncOfflineOps, removeDataItems, serverIdByLocalIdRef, showToast]);
+  }, [performSyncOfflineOps, removeDataItems, serverIdByLocalIdRef]);
 
   useEffect(() => {
     let timeoutId: NodeJS.Timeout;

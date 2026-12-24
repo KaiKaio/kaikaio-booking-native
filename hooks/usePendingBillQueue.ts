@@ -3,7 +3,7 @@ import type { Dispatch, SetStateAction } from 'react';
 import { AppState } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import type { DailyBillGroup, SubItem } from '../components/BillGroupItem';
-import type { BillDetail } from '../types/bill';
+import type { AddBillParams, BillDetail } from '../types/bill';
 import { addBill, updateBill, deleteBill } from '../services/bill';
 import { getActiveAccount } from '../utils/storage';
 import { getPendingBills } from '../utils/pendingBillQueue';
@@ -54,7 +54,7 @@ export const usePendingBillQueue = ({
 
   // 重试同步
   // 离线/重试账单补同步成功后，同样触发 streak 打卡与预算轻提醒（均幂等/去重）
-  const runPostBillEffectsWithRetryParams = useCallback((retryParams: any) => {
+  const runPostBillEffectsWithRetryParams = useCallback((retryParams: AddBillParams) => {
     if (!retryParams?.date) return;
     const d = new Date(retryParams.date);
     if (isNaN(d.getTime())) return;
@@ -87,7 +87,7 @@ export const usePendingBillQueue = ({
     } catch (error) {
       console.error('Failed to read pending bills before sync', error);
     }
-    const retryParamsByLocalId = new Map<string, any>();
+    const retryParamsByLocalId = new Map<string, AddBillParams>();
     pendingBills.forEach(bill => {
       if (bill.localId && bill.retryParams) {
         retryParamsByLocalId.set(bill.localId, bill.retryParams);

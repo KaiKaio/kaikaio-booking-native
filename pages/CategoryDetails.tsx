@@ -12,7 +12,8 @@ import { theme } from '@/theme';
 import { getBillList, deleteBill, updateBill } from '../services/bill';
 import { DailyBill, BillDetail } from '../types/bill';
 import BillGroupItem, { DailyBillGroup, SubItem } from '@/components/BillGroupItem';
-import BillForm, { BillData, BillFormRef } from '@/components/BillForm';
+import BillForm, { BillFormRef } from '@/components/BillForm';
+import type { BillData } from '../types/bill';
 
 type CategoryDetailsNavigationProp = NativeStackNavigationProp<RootStackParamList, 'CategoryDetails'>;
 type CategoryDetailsRouteProp = RouteProp<RootStackParamList, 'CategoryDetails'>;

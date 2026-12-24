@@ -17,6 +17,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import Carousel from 'react-native-reanimated-carousel';
 import { useCategory } from '../context/CategoryContext';
+import type { BillData } from '../types/bill';
 import type { Category } from '@/types/category';
 import CategoryIcon from './CategoryIcon';
 import DatePicker from './DatePicker';
@@ -40,14 +41,7 @@ interface BillFormProps {
   onBatchSubmitted?: (count: number) => void;
 }
 
-export interface BillData {
-  amount: number;
-  category: number; // id
-  categoryName: string;
-  date: string; // YYYY-MM-DD
-  remark: string;
-  type: '1' | '2'; // '1': expense, '2': income
-}
+export type { BillData } from '../types/bill';
 
 // 取某类型下按 LRU 的默认分类：类型内最近使用的排前；
 // 该类型无分类时回退到 categories[0]（可能是另一类型，宁缺毋错）

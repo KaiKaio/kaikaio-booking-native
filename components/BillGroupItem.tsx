@@ -3,6 +3,7 @@ import { Text, StyleSheet } from 'react-native';
 import Animated, { FadeInDown, FadeOut, LinearTransition } from 'react-native-reanimated';
 import BillItem from './BillItem';
 import { theme } from '@/theme';
+import type { AddBillParams } from '../types/bill';
 
 // 同步状态类型
 type SyncStatus = 'syncing' | 'synced' | 'failed';
@@ -21,7 +22,7 @@ export type SubItem = {
   // 同步状态相关
   syncStatus?: SyncStatus; // 'syncing' | 'synced' | 'failed'
   localId?: string; // 本地唯一标识,用于乐观更新时定位
-  retryParams?: any; // 用于重试的参数
+  retryParams?: AddBillParams; // 用于重试的参数
   opSyncStatus?: 'pending' | 'failed'; // 离线操作同步状态（预留）
 };
 

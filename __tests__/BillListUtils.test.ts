@@ -298,6 +298,6 @@ describe('BillListUtils', () => {
     expect(item.amount).toBe(88);
     expect(item.icon).toBe('icon-qianming');
     expect(item.typeId).toBe(999);
-    expect(item.retryParams.remark).toBe('');
+    expect(item.retryParams!.remark).toBe('');
   });
 });

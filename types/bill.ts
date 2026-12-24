@@ -38,6 +38,16 @@ export interface BillListResponse {
   data: BillListResponseData;
 }
 
+// 表单提交的账单数据（原定义于 components/BillForm.tsx，issue #21 领域化）
+export interface BillData {
+  amount: number;
+  category: number; // id
+  categoryName: string;
+  date: string; // YYYY-MM-DD
+  remark: string;
+  type: '1' | '2'; // '1': expense, '2': income
+}
+
 export interface AddBillParams {
   amount: string;
   type_id: number;

@@ -5,6 +5,7 @@ import {
   saveUserPendingBills,
 } from './storage';
 import { enqueueQueued, removePendingBill } from './pendingBillQueue';
+import type { AddBillParams } from '../types/bill';
 
 export { getOfflineOpsKey };
 
@@ -28,7 +29,7 @@ export interface OfflineOp {
   entityId: string; // add 为 localId，update/delete 为 String(serverId)
   baseVersion: number; // 预留，本期固定为 0
   payload: OfflineOpLogPayload;
-  retryParams?: any; // add 专用，兼容旧 retryParams
+  retryParams?: AddBillParams; // add 专用，兼容旧 retryParams
   status: OfflineOpStatus;
   createdAt: number;
   localOnly?: boolean; // add 专用：本地乐观新增
