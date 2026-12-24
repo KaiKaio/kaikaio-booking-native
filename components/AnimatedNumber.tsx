@@ -1,12 +1,12 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useEffect } from 'react';
 import { StyleProp, Text, TextStyle } from 'react-native';
-import {
+import Animated, {
   Easing,
-  runOnJS,
-  useAnimatedReaction,
+  useDerivedValue,
   useSharedValue,
   withTiming,
 } from 'react-native-reanimated';
+import type { SharedValue } from 'react-native-reanimated';
 
 type AnimatedNumberProps = {
   value: number;
@@ -17,10 +17,22 @@ type AnimatedNumberProps = {
   style?: StyleProp<TextStyle>;
 };
 
+// Reanimated 4 未从包入口导出具名 AnimatedText，
+// 按官方推荐用 createAnimatedComponent 包装 Text 得到可动画组件；
+// 模块顶层只创建一次，避免每次渲染重建组件类型。
+type AnimatedNumberTextProps = React.ComponentProps<typeof Text> & {
+  text?: SharedValue<string>;
+};
+const AnimatedText = Animated.createAnimatedComponent(
+  Text
+) as unknown as React.ComponentType<AnimatedNumberTextProps>;
+
 /**
  * 数字滚动文本：value 变化时以 timing 动画平滑过渡到新值。
- * Reanimated 4 中 SharedValue.addListener 仅限 UI runtime 调用，
- * 因此用 useAnimatedReaction 监听动画值，通过 runOnJS 回写格式化文本。
+ * 动画与格式化（toFixed）都在 UI 线程完成：shared value 经 useDerivedValue
+ * 派生出显示文本，通过 AnimatedText 的 text prop 直接下发，
+ * 不再每帧回写 JS 线程的 React state。
+ * precision 参与派生文本格式化，变化时重新派生（首帧值同样按 precision 格式化）。
  */
 const AnimatedNumber: React.FC<AnimatedNumberProps> = ({
   value,
@@ -29,18 +41,9 @@ const AnimatedNumber: React.FC<AnimatedNumberProps> = ({
   precision = 2,
 }) => {
   const animated = useSharedValue(value);
-  const [display, setDisplay] = useState(() => value.toFixed(precision));
-
-  const applyDisplay = useCallback((next: number) => {
-    setDisplay(next.toFixed(precision));
-  }, [precision]);
-
-  useAnimatedReaction(
-    () => animated.value,
-    (next) => {
-      runOnJS(applyDisplay)(next);
-    },
-    [applyDisplay]
+  const displayText = useDerivedValue(
+    () => animated.value.toFixed(precision),
+    [precision]
   );
 
   useEffect(() => {
@@ -54,7 +57,7 @@ const AnimatedNumber: React.FC<AnimatedNumberProps> = ({
     });
   }, [value, duration, animated]);
 
-  return <Text style={style}>{display}</Text>;
+  return <AnimatedText style={style} text={displayText} />;
 };
 
-export default AnimatedNumber;
+export default React.memo(AnimatedNumber);

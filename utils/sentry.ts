@@ -71,11 +71,13 @@ export function initSentry(): void {
 
   Sentry.init({
     dsn,
-    // 性能事务采样率：基线积累期临时调高，线上数据稳定后回落至 0.1~0.2
-    tracesSampleRate: 0.5,
-    // Profile 采样率（相对 traces）：0.5 × 0.2 = 10% 的事务携带 profile，用于慢事务函数级定位；
+    // 性能事务采样率：按环境区分——生产 0.2 回落控制额度（基线稳定后落到 0.1~0.2），
+    // 非生产（含 EXPO_PUBLIC_SENTRY_ENV 未配置，保守视为非生产）保持 0.5 便于基线积累
+    tracesSampleRate: process.env.EXPO_PUBLIC_SENTRY_ENV === 'production' ? 0.2 : 0.5,
+    // Profile 采样率（相对 traces）：生产 0.05（0.2 × 0.05 = 1% 事务携带 profile），
+    // 非生产 0.2（0.5 × 0.2 = 10%）用于慢事务函数级定位；
     // 额度紧张时优先保 tracesSampleRate，将本项下调至 0
-    profilesSampleRate: 0.2,
+    profilesSampleRate: process.env.EXPO_PUBLIC_SENTRY_ENV === 'production' ? 0.05 : 0.2,
     // 以下三项默认即为 true，显式声明以固化性能监控能力，避免后续误改关闭：
     // App Start span（TTID/TTFD）自动挂到首个路由事务
     enableAppStartTracking: true,
