@@ -30,9 +30,9 @@
 				<string>com.anonymous.kaikaio</string>
 			</array>
 			<key>UIAppFonts</key>
-	<array>
-		<string>iconfont.ttf</string>
-	</array>
+			<array>
+				<string>iconfont.ttf</string>
+			</array>
 		</dict>
 	</array>
 	<key>CFBundleVersion</key>

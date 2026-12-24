@@ -14,9 +14,9 @@
 		BB2F792D24A3F905000567C9 /* Expo.plist in Resources */ = {isa = PBXBuildFile; fileRef = BB2F792C24A3F905000567C9 /* Expo.plist */; };
 		CA60508289C94A7FE2B8F992 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 7C03DE62A1AB79D6E294B633 /* PrivacyInfo.xcprivacy */; };
 		F11748422D0307B40044C1D9 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = F11748412D0307B40044C1D9 /* AppDelegate.swift */; };
-		882EB994FA034BFD8DC185A9 /* iconfont.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 8523AE8E3E664714BE8DC765 /* iconfont.ttf */; };
-		6DD70801295A44F58E1677C1 /* iconfont.json in Resources */ = {isa = PBXBuildFile; fileRef = 4CADC869661C4441A411F213 /* iconfont.json */; };
-		1F77F60A70084EE0843AFD24 /* README.md in Resources */ = {isa = PBXBuildFile; fileRef = 1992C584E7E34C30ABFBFEBB /* README.md */; };
+		A62C28FE2D894D298AA8C024 /* iconfont.ttf in Resources */ = {isa = PBXBuildFile; fileRef = D97D4B4C49D9409EB3F9C3F3 /* iconfont.ttf */; };
+		31B972E8E17E49C38AA39FEB /* iconfont.json in Resources */ = {isa = PBXBuildFile; fileRef = A473D42332874C6192E77B35 /* iconfont.json */; };
+		7F66CC690A0C4D21BE751F06 /* README.md in Resources */ = {isa = PBXBuildFile; fileRef = 9FA36357E92D4930B03DE824 /* README.md */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -33,9 +33,9 @@
 		ED297162215061F000B7C4FE /* JavaScriptCore.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = JavaScriptCore.framework; path = System/Library/Frameworks/JavaScriptCore.framework; sourceTree = SDKROOT; };
 		F11748412D0307B40044C1D9 /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = AppDelegate.swift; path = Kaikaio/AppDelegate.swift; sourceTree = "<group>"; };
 		F11748442D0722820044C1D9 /* Kaikaio-Bridging-Header.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = "Kaikaio-Bridging-Header.h"; path = "Kaikaio/Kaikaio-Bridging-Header.h"; sourceTree = "<group>"; };
-		8523AE8E3E664714BE8DC765 /* iconfont.ttf */ = {isa = PBXFileReference; name = "iconfont.ttf"; path = "../assets/fonts/iconfont.ttf"; sourceTree = "<group>"; fileEncoding = undefined; lastKnownFileType = unknown; explicitFileType = undefined; includeInIndex = 0; };
-		4CADC869661C4441A411F213 /* iconfont.json */ = {isa = PBXFileReference; name = "iconfont.json"; path = "../assets/fonts/iconfont.json"; sourceTree = "<group>"; fileEncoding = undefined; lastKnownFileType = unknown; explicitFileType = undefined; includeInIndex = 0; };
-		1992C584E7E34C30ABFBFEBB /* README.md */ = {isa = PBXFileReference; name = "README.md"; path = "../assets/fonts/README.md"; sourceTree = "<group>"; fileEncoding = undefined; lastKnownFileType = unknown; explicitFileType = undefined; includeInIndex = 0; };
+		D97D4B4C49D9409EB3F9C3F3 /* iconfont.ttf */ = {isa = PBXFileReference; name = "iconfont.ttf"; path = "../assets/fonts/iconfont.ttf"; sourceTree = "<group>"; fileEncoding = undefined; lastKnownFileType = unknown; explicitFileType = undefined; includeInIndex = 0; };
+		A473D42332874C6192E77B35 /* iconfont.json */ = {isa = PBXFileReference; name = "iconfont.json"; path = "../assets/fonts/iconfont.json"; sourceTree = "<group>"; fileEncoding = undefined; lastKnownFileType = unknown; explicitFileType = undefined; includeInIndex = 0; };
+		9FA36357E92D4930B03DE824 /* README.md */ = {isa = PBXFileReference; name = "README.md"; path = "../assets/fonts/README.md"; sourceTree = "<group>"; fileEncoding = undefined; lastKnownFileType = unknown; explicitFileType = undefined; includeInIndex = 0; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -142,9 +142,9 @@
 		2107BC04DB924776B23EBF4B /* Resources */ = {
 			isa = "PBXGroup";
 			children = (
-				8523AE8E3E664714BE8DC765 /* iconfont.ttf */,
-				4CADC869661C4441A411F213 /* iconfont.json */,
-				1992C584E7E34C30ABFBFEBB /* README.md */,
+				D97D4B4C49D9409EB3F9C3F3 /* iconfont.ttf */,
+				A473D42332874C6192E77B35 /* iconfont.json */,
+				9FA36357E92D4930B03DE824 /* README.md */,
 			);
 			name = Resources;
 			sourceTree = "<group>";
@@ -216,9 +216,9 @@
 				13B07FBF1A68108700A75B9A /* Images.xcassets in Resources */,
 				3E461D99554A48A4959DE609 /* SplashScreen.storyboard in Resources */,
 				CA60508289C94A7FE2B8F992 /* PrivacyInfo.xcprivacy in Resources */,
-				882EB994FA034BFD8DC185A9 /* iconfont.ttf in Resources */,
-				6DD70801295A44F58E1677C1 /* iconfont.json in Resources */,
-				1F77F60A70084EE0843AFD24 /* README.md in Resources */,
+				A62C28FE2D894D298AA8C024 /* iconfont.ttf in Resources */,
+				31B972E8E17E49C38AA39FEB /* iconfont.json in Resources */,
+				7F66CC690A0C4D21BE751F06 /* README.md in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
