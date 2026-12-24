@@ -53,6 +53,7 @@ import { runPostBillEffects, PostBillInfo } from '../services/postBillEffects';
 import { confirmAutoBill } from '../hooks/useAutoBookkeeping';
 import { billRefreshBus } from '../utils/refreshBus';
 import { traceAsync, startManualSpan, reportFirstScreen } from '../utils/perfTracing';
+import { computeSummaryFromGroups, mergePendingBillsIntoGroups } from '@/utils/listSummary';
 
 // 同步状态类型
 type SyncStatus = 'syncing' | 'synced' | 'failed';
@@ -252,86 +253,7 @@ const List = () => {
   }, [orderBy, selectedTypeId]);
 
   const mergePendingBills = useCallback((serverData: DailyBillGroup[], pendingBills: SubItem[], pendingDeletes: Set<number> = new Set()) => {
-    if (!currentDate || (pendingBills.length === 0 && pendingDeletes.size === 0)) {
-      return serverData;
-    }
-
-    // 先过滤掉有待同步 delete op 的服务端账单，空分组直接丢弃
-    const merged: DailyBillGroup[] = serverData
-      .map(group => {
-        const filteredItems = pendingDeletes.size > 0
-          ? group.items.filter(item => !pendingDeletes.has(item.id))
-          : group.items;
-        if (filteredItems.length === 0) return null;
-        if (filteredItems.length === group.items.length) {
-          return { ...group, items: [...group.items] };
-        }
-        const totals = filteredItems.reduce(
-          (acc, item) => {
-            const absAmount = Math.abs(item.rawAmount ?? item.amount);
-            if (item.payType === '1') {
-              acc.total += absAmount;
-            } else {
-              acc.income += absAmount;
-            }
-            return acc;
-          },
-          { total: 0, income: 0 }
-        );
-        return {
-          ...group,
-          total: totals.total,
-          income: totals.income,
-          items: filteredItems,
-        };
-      })
-      .filter((group): group is DailyBillGroup => group !== null);
-    const monthPrefix = `${currentDate}-`;
-
-    pendingBills
-      .filter(item => item.localId && (item.syncStatus === 'failed' || item.syncStatus === 'syncing'))
-      .filter(item => (selectedTypeId ? item.typeId === selectedTypeId : true))
-      .forEach(pending => {
-        const dateStr = formatBillDate(String(pending.date));
-        if (!dateStr.startsWith(monthPrefix)) return;
-
-        const group = merged.find(g => g.date === dateStr);
-        const isExpense = pending.payType === '1';
-        const amountAbs = Math.abs(pending.rawAmount ?? pending.amount);
-
-        if (group) {
-          if (!group.items.find(i => i.localId === pending.localId)) {
-            group.items.push(pending);
-            group.total += isExpense ? amountAbs : 0;
-            group.income += isExpense ? 0 : amountAbs;
-          }
-        } else {
-          const newGroup: DailyBillGroup = {
-            date: dateStr,
-            total: isExpense ? amountAbs : 0,
-            income: isExpense ? 0 : amountAbs,
-            items: [pending]
-          };
-          merged.push(newGroup);
-        }
-      });
-
-    // 重新排序 items 和 groups
-    merged.forEach(group => {
-      group.items.sort((a, b) => {
-        const aTime = /^\d+$/.test(String(a.date)) ? parseInt(String(a.date), 10) : new Date(String(a.date)).getTime();
-        const bTime = /^\d+$/.test(String(b.date)) ? parseInt(String(b.date), 10) : new Date(String(b.date)).getTime();
-        return orderBy === 'ASC' ? aTime - bTime : bTime - aTime;
-      });
-    });
-
-    merged.sort((a, b) => {
-      const dateA = new Date(a.date).getTime();
-      const dateB = new Date(b.date).getTime();
-      return orderBy === 'ASC' ? dateA - dateB : dateB - dateA;
-    });
-
-    return merged;
+    return mergePendingBillsIntoGroups(serverData, pendingBills, pendingDeletes, currentDate, orderBy, selectedTypeId, formatBillDate);
   }, [currentDate, formatBillDate, orderBy, selectedTypeId]);
 
   useEffect(() => {
@@ -379,7 +301,6 @@ const List = () => {
     let pendingDeletes: Set<number> = new Set();
     let finalDataState: DataState = 'online';
     let nextData: DailyBillGroup[] = [];
-    let nextSummary: { totalExpense: number; totalIncome: number } | null = null;
 
     try {
       const account = await getActiveAccount();
@@ -400,7 +321,6 @@ const List = () => {
         const transformedCached = transformDailyBills(cachedMonth.list);
         const filteredCached = applyTypeAndOrder(transformedCached);
         nextData = mergePendingBills(filteredCached, pendingBills, pendingDeletes);
-        nextSummary = cachedMonth.summary;
         finalDataState = nextData.length === 0 ? 'empty' : 'offline-cached';
       }
 
@@ -427,10 +347,6 @@ const List = () => {
         const mergedData = mergePendingBills(filteredData, pendingBills, pendingDeletes);
 
         nextData = mergedData;
-        nextSummary = {
-          totalExpense: res.data.totalExpense,
-          totalIncome: res.data.totalIncome,
-        };
         finalDataState = mergedData.length === 0 ? 'empty' : 'online';
 
         if (!selectedTypeId) {
@@ -467,20 +383,8 @@ const List = () => {
       const stale = isStale();
 
       if (!stale) {
-        // 兜底计算统计（在没拿到 summary 时）
-        if (!nextSummary) {
-          const computed = nextData.reduce(
-            (acc, group) => {
-              acc.totalExpense += group.total;
-              acc.totalIncome += group.income;
-              return acc;
-            },
-            { totalExpense: 0, totalIncome: 0 }
-          );
-          nextSummary = computed;
-        }
-
-        // 最终只更新一次，避免 UI 频繁跳动
+        // 统计口径统一：始终由列表展示数据计算，含本地待同步账单，不再直接采用服务端/缓存 summary（issue #16）
+        const nextSummary = computeSummaryFromGroups(nextData);
         setSummary(nextSummary);
         setData(nextData);
         setDataState(finalDataState);
