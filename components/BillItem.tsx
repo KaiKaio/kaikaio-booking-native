@@ -326,4 +326,4 @@ const styles = StyleSheet.create({
   }
 });
 
-export default BillItem;
+export default React.memo(BillItem);

@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { createContext, useContext } from 'react';
 import { Text, StyleSheet } from 'react-native';
 import Animated, { FadeInDown, FadeOut, LinearTransition } from 'react-native-reanimated';
 import BillItem from './BillItem';
@@ -82,6 +82,68 @@ const BillGroupItem: React.FC<BillGroupItemProps> = ({
   );
 };
 
+// ===== 扁平化列表行类型与行组件（供 List.tsx 使用） =====
+
+export type BillRow =
+  | { kind: 'header'; key: string; date: string; total: number; income: number }
+  | { kind: 'item'; key: string; item: SubItem };
+
+export type BillRowProps = {
+  row: BillRow;
+  isHighlighted?: boolean;
+};
+
+export type BillRowActions = {
+  onDeleteSuccess: () => void;
+  onDelete: (payload: { id: number; localId?: string }) => Promise<void> | void;
+  onDeleteServer?: (serverId: number) => Promise<void> | void;
+  onEdit: (id: number) => void;
+  onRetry: (localId: string) => Promise<void>;
+};
+
+const BillRowActionsContext = createContext<BillRowActions | null>(null);
+export const BillRowActionsProvider = BillRowActionsContext.Provider;
+
+const BillHeaderRow: React.FC<{ date: string; total: number; income: number }> = ({ date, total, income }) => (
+  <Animated.View
+    style={styles.rowHeader}
+    entering={FadeInDown.duration(250)}
+    layout={LinearTransition.springify().damping(26).stiffness(260)}
+    exiting={FadeOut.duration(200)}
+  >
+    <Animated.View style={styles.sectionHeader}>
+      <Text style={styles.sectionDate}>{date}</Text>
+      <Text style={styles.sectionStat}>
+        支出: ￥{total.toFixed(2)} 收入: ￥{income.toFixed(2)}
+      </Text>
+    </Animated.View>
+  </Animated.View>
+);
+
+const BillRowItemComponent: React.FC<BillRowProps> = ({ row, isHighlighted }) => {
+  const actions = useContext(BillRowActionsContext);
+
+  if (row.kind === 'header') {
+    return <BillHeaderRow date={row.date} total={row.total} income={row.income} />;
+  }
+
+  const subItem = row.item;
+  return (
+    <BillItem
+      key={subItem.localId || subItem.id}
+      isHighlighted={isHighlighted}
+      onDeleteSuccess={actions?.onDeleteSuccess}
+      onDelete={actions?.onDelete}
+      onDeleteServer={actions?.onDeleteServer}
+      onEdit={actions?.onEdit}
+      onRetry={actions?.onRetry}
+      {...subItem}
+    />
+  );
+};
+
+export const BillRowItem = React.memo(BillRowItemComponent);
+
 const styles = StyleSheet.create({
   section: {
     backgroundColor: theme.colors.background.paper,
@@ -107,6 +169,14 @@ const styles = StyleSheet.create({
   sectionStat: {
     fontSize: 12,
     color: theme.colors.text.secondary,
+  },
+  rowHeader: {
+    backgroundColor: theme.colors.background.paper,
+    marginHorizontal: theme.spacing.md,
+    marginTop: 16,
+    borderTopLeftRadius: 12,
+    borderTopRightRadius: 12,
+    elevation: 2,
   },
 });
 

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useRef } from 'react';
+import React, { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import { View, Text, StyleSheet, FlatList, TouchableOpacity, ActivityIndicator, Alert, Platform, ToastAndroid, ScrollView, AppState } from 'react-native';
 import Animated, { FadeIn, FadeInDown, FadeOut, FadeOutDown, LinearTransition, useAnimatedStyle, useSharedValue, withSpring } from 'react-native-reanimated';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -9,7 +9,14 @@ import MonthYearPicker from '../components/MonthYearPicker';
 import TypePicker from '../components/TypePicker';
 import AnimatedNumber from '../components/AnimatedNumber';
 import BillForm, { BillData, BillFormRef } from '../components/BillForm';
-import BillGroupItem, { DailyBillGroup, SubItem } from '../components/BillGroupItem';
+import {
+  BillRowItem,
+  BillRowActionsProvider,
+  type BillRow,
+  type BillRowActions,
+  DailyBillGroup,
+  SubItem,
+} from '../components/BillGroupItem';
 import { getBillList, addBill, updateBill, deleteBill, loadBillMonthCache, saveBillMonthCache } from '../services/bill';
 import { BillDetail, DailyBill } from '../types/bill';
 import CategoryIcon from '@/components/CategoryIcon';
@@ -100,8 +107,39 @@ const List = () => {
   const generateLocalId = () => `local_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
 
   const [orderBy, setOrderBy] = useState<'ASC' | 'DESC'>('DESC');
+  // 保持最新排序/筛选条件可在稳定回调中访问，避免 upsertLocalDataItem 因它们重建
+  const orderByRef = useRef(orderBy);
+  useEffect(() => {
+    orderByRef.current = orderBy;
+  }, [orderBy]);
   const [showTypePicker, setShowTypePicker] = useState(false);
   const [selectedTypeId, setSelectedTypeId] = useState<number | null>(null);
+  const selectedTypeIdRef = useRef(selectedTypeId);
+  useEffect(() => {
+    selectedTypeIdRef.current = selectedTypeId;
+  }, [selectedTypeId]);
+
+  // 扁平化列表数据：data 仍是唯一数据源，这里派生 header/item 行序列
+  const flatRows = useMemo<BillRow[]>(() => {
+    const rows: BillRow[] = [];
+    data.forEach(group => {
+      rows.push({
+        kind: 'header',
+        key: `header:${group.date}`,
+        date: group.date,
+        total: group.total,
+        income: group.income,
+      });
+      group.items.forEach(subItem => {
+        rows.push({
+          kind: 'item',
+          key: `item:${subItem.localId || subItem.id}`,
+          item: subItem,
+        });
+      });
+    });
+    return rows;
+  }, [data]);
 
   // FAB 按压缩放反馈
   const fabScale = useSharedValue(1);
@@ -795,7 +833,7 @@ const List = () => {
         }
       });
 
-      if (selectedTypeId && nextItem.typeId !== selectedTypeId) {
+      if (selectedTypeIdRef.current && nextItem.typeId !== selectedTypeIdRef.current) {
         return groups;
       }
 
@@ -814,7 +852,7 @@ const List = () => {
         nextItems.sort((a, b) => {
           const aTime = /^\d+$/.test(String(a.date)) ? parseInt(String(a.date), 10) : new Date(String(a.date)).getTime();
           const bTime = /^\d+$/.test(String(b.date)) ? parseInt(String(b.date), 10) : new Date(String(b.date)).getTime();
-          return orderBy === 'ASC' ? aTime - bTime : bTime - aTime;
+          return orderByRef.current === 'ASC' ? aTime - bTime : bTime - aTime;
         });
         groups[targetIndex] = recalculateGroup(groups[targetIndex].date, nextItems);
       } else {
@@ -823,13 +861,13 @@ const List = () => {
         groups.sort((a, b) => {
           const dateA = new Date(a.date).getTime();
           const dateB = new Date(b.date).getTime();
-          return orderBy === 'ASC' ? dateA - dateB : dateB - dateA;
+          return orderByRef.current === 'ASC' ? dateA - dateB : dateB - dateA;
         });
       }
 
       return groups;
     });
-  }, [formatBillDate, orderBy, recalculateGroup, selectedTypeId]);
+  }, [formatBillDate, recalculateGroup]);
 
   // 更新本地账单状态
   const updateLocalBillStatus = useCallback(async (localId: string, status: SyncStatus) => {
@@ -1129,12 +1167,14 @@ const List = () => {
     let timeoutId: NodeJS.Timeout;
     let clearId: NodeJS.Timeout;
 
-    if (highlightedLocalId && data.length > 0) {
-      const groupIndex = data.findIndex(g => g.items.some(i => i.localId === highlightedLocalId));
-      if (groupIndex >= 0) {
+    if (highlightedLocalId && flatRows.length > 0) {
+      const rowIndex = flatRows.findIndex(
+        row => row.kind === 'item' && row.item.localId === highlightedLocalId
+      );
+      if (rowIndex >= 0) {
         timeoutId = setTimeout(() => {
           try {
-            flatListRef?.current?.scrollToIndex({ index: groupIndex, animated: true, viewPosition: 0.5 });
+            flatListRef?.current?.scrollToIndex({ index: rowIndex, animated: true, viewPosition: 0.5 });
           } catch (e) {
             console.warn('scrollToIndex failed', e);
           }
@@ -1148,7 +1188,7 @@ const List = () => {
       if (timeoutId) clearTimeout(timeoutId);
       if (clearId) clearTimeout(clearId);
     };
-  }, [highlightedLocalId, data]);
+  }, [highlightedLocalId, flatRows]);
 
   const handleBillSubmit = async (billData: BillData) => {
     // 防止重复提交
@@ -1489,17 +1529,20 @@ const List = () => {
     await fetchBills();
   }, [fetchBills, performSyncOfflineOps]);
 
-  const renderBillItem = useCallback(({ item }: { item: DailyBillGroup }) => (
-    <BillGroupItem
-      item={item}
-      highlightedLocalId={highlightedLocalId}
-      onDeleteSuccess={onRefresh}
-      onDelete={handleDeleteOptimisticBill}
-      onDeleteServer={handleDeleteServer}
-      onEdit={handleEdit}
-      onRetry={handleRetrySync}
+  const rowActions = useMemo<BillRowActions>(() => ({
+    onDeleteSuccess: onRefresh,
+    onDelete: handleDeleteOptimisticBill,
+    onDeleteServer: handleDeleteServer,
+    onEdit: handleEdit,
+    onRetry: handleRetrySync,
+  }), [onRefresh, handleDeleteOptimisticBill, handleDeleteServer, handleEdit, handleRetrySync]);
+
+  const renderRow = useCallback(({ item }: { item: BillRow }) => (
+    <BillRowItem
+      row={item}
+      isHighlighted={item.kind === 'item' && item.item.localId === highlightedLocalId}
     />
-  ), [highlightedLocalId, onRefresh, handleDeleteOptimisticBill, handleDeleteServer, handleEdit, handleRetrySync]);
+  ), [highlightedLocalId]);
 
   return (
     <View style={styles.root}>
@@ -1576,39 +1619,41 @@ const List = () => {
         </Animated.View>
       )}
       {/* 账单列表 */}
-      <FlatList
-        ref={flatListRef}
-        style={styles.scroll}
-        contentContainerStyle={[styles.flatListContent, { paddingBottom: 80 + insets.bottom }]}
-        data={data}
-        renderItem={renderBillItem}
-        keyExtractor={(item) => item.date}
-        showsVerticalScrollIndicator={false}
-        initialNumToRender={8}
-        windowSize={11}
-        // 注意：不开启 removeClippedSubviews，会干扰 reanimated 的 entering/exiting 动画
-        onScrollToIndexFailed={(info) => {
-          const wait = new Promise(resolve => setTimeout(resolve, 500));
-          wait.then(() => {
-            flatListRef.current?.scrollToIndex({ index: info.index, animated: true, viewPosition: 0.5 });
-          });
-        }}
-        onRefresh={onRefresh}
-        refreshing={refreshing}
-        ListEmptyComponent={!refreshing ? (
-          <View style={styles.emptyContainer}>
-            <Text style={styles.emptyText}>
-              {dataState === 'error' ? '加载失败，请下拉重试' : '暂无账单数据'}
-            </Text>
-          </View>
-        ) : null}
-        // 使用三元运算符，下拉刷新时展示加载指示器；静默刷新不展示，避免大转圈闪烁
-        ListFooterComponent={refreshing ? (
-          <View style={styles.loaderContainer}>
-            <ActivityIndicator size="large" color="#0090FF" />
-          </View>
-        ) : null}
-      />
+      <BillRowActionsProvider value={rowActions}>
+        <FlatList
+          ref={flatListRef}
+          style={styles.scroll}
+          contentContainerStyle={[styles.flatListContent, { paddingBottom: 80 + insets.bottom }]}
+          data={flatRows}
+          renderItem={renderRow}
+          keyExtractor={(row) => row.key}
+          showsVerticalScrollIndicator={false}
+          initialNumToRender={8}
+          windowSize={11}
+          // 注意：不开启 removeClippedSubviews，会干扰 reanimated 的 entering/exiting 动画
+          onScrollToIndexFailed={(info) => {
+            const wait = new Promise(resolve => setTimeout(resolve, 500));
+            wait.then(() => {
+              flatListRef.current?.scrollToIndex({ index: info.index, animated: true, viewPosition: 0.5 });
+            });
+          }}
+          onRefresh={onRefresh}
+          refreshing={refreshing}
+          ListEmptyComponent={!refreshing ? (
+            <View style={styles.emptyContainer}>
+              <Text style={styles.emptyText}>
+                {dataState === 'error' ? '加载失败，请下拉重试' : '暂无账单数据'}
+              </Text>
+            </View>
+          ) : null}
+          // 使用三元运算符，下拉刷新时展示加载指示器；静默刷新不展示，避免大转圈闪烁
+          ListFooterComponent={refreshing ? (
+            <View style={styles.loaderContainer}>
+              <ActivityIndicator size="large" color="#0090FF" />
+            </View>
+          ) : null}
+        />
+      </BillRowActionsProvider>
       {/* 底部菜单栏 - 已移动到 Main 组件 */}
       
       <MonthYearPicker
