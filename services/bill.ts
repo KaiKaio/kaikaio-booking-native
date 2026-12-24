@@ -13,6 +13,12 @@ import {
   DailyBill,
 } from '../types/bill';
 import { getBillMonthCacheKeyForAccount } from '@/utils/storage';
+import { mergeDailyBillPages } from '../utils/billPaging';
+
+/** 单页大小（issue #17：原写死 1000 且无翻页） */
+export const BILL_PAGE_SIZE = 500;
+/** 翻页安全上限：防御 totalPage 异常导致无限循环（issue #17） */
+export const BILL_MAX_PAGES = 20;
 
 export const getBillList = async (params: BillParams, signal?: AbortSignal): Promise<BillListResponse> => {
   // TODO: Replace with actual API base URL if needed
@@ -29,6 +35,55 @@ export const getBillList = async (params: BillParams, signal?: AbortSignal): Pro
     method: 'GET',
     ...(signal ? { signal } : {}),
   });
+};
+
+/**
+ * 按 totalPage 循环拉取单月全部账单（issue #17）。
+ * - 第 1 页请求参数与现状一致（start/end/orderBy/type_id/page/page_size）；
+ * - 之后逐页请求，signal 为每页共用的 AbortController signal（新请求 abort 旧请求时全部终止）；
+ * - 返回 { list: 合并后的 DailyBill[], totalExpense, totalIncome, totalPage }。
+ *   totalExpense/totalIncome 取第一页返回值（全量口径，跨页一致）；
+ * - 中途页 code !== 200：抛错（由调用方按网络失败处理，保留缓存路径）；
+ * - 循环上限 BILL_MAX_PAGES，超过即停（截断优于死循环）。
+ */
+export const fetchMonthBillsPaged = async (
+  params: { start: string; end: string; orderBy?: string; type_id?: number },
+  signal?: AbortSignal
+): Promise<{ list: DailyBill[]; totalExpense: number; totalIncome: number; totalPage: number }> => {
+  const firstRes = await getBillList(
+    { ...params, page: 1, page_size: BILL_PAGE_SIZE },
+    signal
+  );
+  if (firstRes.code !== 200) {
+    throw new Error(firstRes.msg || 'Failed to fetch bill list');
+  }
+
+  const totalExpense = firstRes.data.totalExpense;
+  const totalIncome = firstRes.data.totalIncome;
+  const totalPage = firstRes.data.totalPage;
+  const pages: DailyBill[][] = [firstRes.data.list ?? []];
+
+  const maxPages = Math.min(totalPage > 0 ? totalPage : 1, BILL_MAX_PAGES);
+  for (let page = 2; page <= maxPages; page += 1) {
+    if (signal?.aborted) {
+      throw new Error('REQUEST_ABORTED');
+    }
+    const res = await getBillList(
+      { ...params, page, page_size: BILL_PAGE_SIZE },
+      signal
+    );
+    if (res.code !== 200) {
+      throw new Error(res.msg || `Failed to fetch bill list page ${page}`);
+    }
+    pages.push(res.data?.list ?? []);
+  }
+
+  return {
+    list: mergeDailyBillPages(pages),
+    totalExpense,
+    totalIncome,
+    totalPage,
+  };
 };
 
 export interface BillMonthCacheData {

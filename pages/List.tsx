@@ -17,7 +17,7 @@ import {
   DailyBillGroup,
   SubItem,
 } from '../components/BillGroupItem';
-import { getBillList, addBill, updateBill, deleteBill, loadBillMonthCache, saveBillMonthCache } from '../services/bill';
+import { fetchMonthBillsPaged, addBill, updateBill, deleteBill, loadBillMonthCache, saveBillMonthCache } from '../services/bill';
 import { BillDetail, DailyBill } from '../types/bill';
 import CategoryIcon from '@/components/CategoryIcon';
 import { useCategory } from '../context/CategoryContext';
@@ -99,6 +99,38 @@ const List = () => {
   const inflightAbortRef = useRef<AbortController | null>(null);
   // localId -> 服务端账单 id（撤销/补偿删除时用于定位服务端账单）
   const serverIdByLocalIdRef = useRef<Map<string, number>>(new Map());
+  // 月缓存写入防抖：连续请求只保留最后一次待写数据，避免整月全量重复写 AsyncStorage
+  const cacheWriteTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingCacheWriteRef = useRef<{ account: string; month: string; list: DailyBill[]; summary: { totalExpense: number; totalIncome: number } } | null>(null);
+
+  const scheduleBillMonthCacheWrite = useCallback((account: string, month: string, list: DailyBill[], monthSummary: { totalExpense: number; totalIncome: number }) => {
+    // 同一 (account, month) 覆盖待写数据；不同 (account, month) 立即写（切月不能丢）
+    const pending = pendingCacheWriteRef.current;
+    const sameKey = pending && pending.account === account && pending.month === month;
+    if (pendingCacheWriteRef.current && !sameKey) {
+      if (cacheWriteTimerRef.current) clearTimeout(cacheWriteTimerRef.current);
+      saveBillMonthCache(pendingCacheWriteRef.current.account, pendingCacheWriteRef.current.month, pendingCacheWriteRef.current.list, pendingCacheWriteRef.current.summary)
+        .catch(e => console.error('Failed to save month cache', e));
+    }
+    pendingCacheWriteRef.current = { account, month, list, summary: monthSummary };
+    if (cacheWriteTimerRef.current) clearTimeout(cacheWriteTimerRef.current);
+    cacheWriteTimerRef.current = setTimeout(() => {
+      cacheWriteTimerRef.current = null;
+      const p = pendingCacheWriteRef.current;
+      pendingCacheWriteRef.current = null;
+      if (p) saveBillMonthCache(p.account, p.month, p.list, p.summary).catch(e => console.error('Failed to save month cache', e));
+    }, 1500);
+  }, []);
+
+  useEffect(() => () => {
+    if (cacheWriteTimerRef.current) {
+      clearTimeout(cacheWriteTimerRef.current);
+      cacheWriteTimerRef.current = null;
+    }
+    const p = pendingCacheWriteRef.current;
+    pendingCacheWriteRef.current = null;
+    if (p) saveBillMonthCache(p.account, p.month, p.list, p.summary).catch(e => console.error('Failed to save month cache', e));
+  }, []);
 
   
   const billFormRef = useRef<BillFormRef>(null);
@@ -330,38 +362,31 @@ const List = () => {
       const start = `${currentDate}-01 00:00:00`;
       const end = `${currentDate}-${lastDay} 23:59:59`;
       // 子 span：网络请求
-      const res = await traceAsync('bill.load.network', 'request bill list', () => getBillList({
+      const res = await traceAsync('bill.load.network', 'request bill list', () => fetchMonthBillsPaged({
         start,
         end,
-        page: 1,
-        page_size: 1000,
         orderBy,
         ...(selectedTypeId ? { type_id: selectedTypeId } : {})
       }, controller.signal));
 
       if (isStale()) return;
 
-      if (res.code === 200) {
-        const transformedData = transformDailyBills(res.data.list);
-        const filteredData = applyTypeAndOrder(transformedData);
-        const mergedData = mergePendingBills(filteredData, pendingBills, pendingDeletes);
+      // fetchMonthBillsPaged 在任一页非 200 时抛错（走下方 catch 保留缓存回退路径），返回即成功
+      const transformedData = transformDailyBills(res.list);
+      const filteredData = applyTypeAndOrder(transformedData);
+      const mergedData = mergePendingBills(filteredData, pendingBills, pendingDeletes);
 
-        nextData = mergedData;
-        finalDataState = mergedData.length === 0 ? 'empty' : 'online';
+      nextData = mergedData;
+      finalDataState = mergedData.length === 0 ? 'empty' : 'online';
 
-        if (!selectedTypeId) {
-          if (isStale()) return;
-          if (account) {
-            await saveBillMonthCache(account, currentDate, res.data.list, {
-              totalExpense: res.data.totalExpense,
-              totalIncome: res.data.totalIncome,
-            });
-          }
+      if (!selectedTypeId) {
+        if (isStale()) return;
+        if (account) {
+          scheduleBillMonthCacheWrite(account, currentDate, res.list, {
+            totalExpense: res.totalExpense,
+            totalIncome: res.totalIncome,
+          });
         }
-      } else if (!hasCache) {
-        // 没缓存且线上失败：先以 pendingOnly 回填 UI
-        nextData = mergePendingBills([], pendingBills, pendingDeletes);
-        finalDataState = nextData.length === 0 ? 'error' : 'offline-cached';
       }
     } catch (error) {
       const isAborted = controller.signal.aborted;
@@ -409,7 +434,7 @@ const List = () => {
         }
       }
     }
-  }, [applyTypeAndOrder, currentDate, mergePendingBills, orderBy, selectedTypeId, transformDailyBills]);
+  }, [applyTypeAndOrder, currentDate, mergePendingBills, orderBy, scheduleBillMonthCacheWrite, selectedTypeId, transformDailyBills]);
 
   useEffect(() => {
     fetchBills();
