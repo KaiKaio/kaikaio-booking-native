@@ -10,6 +10,12 @@ import { recordCrash } from '../utils/crashLogger';
 
 interface ErrorBoundaryProps {
   children: React.ReactNode;
+  /** 变化时重置 error 状态（如当前路由名、用户 id） */
+  resetKey?: string | number;
+  /** 自定义「重试」行为之外的出口：回首页 */
+  onResetToHome?: () => void;
+  /** 自定义「重试」行为之外的出口：重新登录 */
+  onRelogin?: () => void;
 }
 
 interface ErrorBoundaryState {
@@ -35,12 +41,19 @@ export default class ErrorBoundary extends React.Component<ErrorBoundaryProps, E
     console.error('ErrorBoundary caught:', error, errorInfo.componentStack);
   }
 
+  componentDidUpdate(prevProps: ErrorBoundaryProps) {
+    if (prevProps.resetKey !== this.props.resetKey && this.state.error) {
+      this.setState({ error: null });
+    }
+  }
+
   handleRetry = () => {
     this.setState({ error: null });
   };
 
   render() {
     const { error } = this.state;
+    const { onResetToHome, onRelogin } = this.props;
     if (!error) {
       return this.props.children;
     }
@@ -55,6 +68,20 @@ export default class ErrorBoundary extends React.Component<ErrorBoundaryProps, E
         <TouchableOpacity style={styles.button} onPress={this.handleRetry}>
           <Text style={styles.buttonText}>重试</Text>
         </TouchableOpacity>
+        {(onResetToHome || onRelogin) && (
+          <View style={styles.row}>
+            {onResetToHome && (
+              <TouchableOpacity style={styles.button} onPress={onResetToHome}>
+                <Text style={styles.buttonText}>回首页</Text>
+              </TouchableOpacity>
+            )}
+            {onRelogin && (
+              <TouchableOpacity style={styles.button} onPress={onRelogin}>
+                <Text style={styles.buttonText}>重新登录</Text>
+              </TouchableOpacity>
+            )}
+          </View>
+        )}
       </View>
     );
   }
@@ -96,5 +123,10 @@ const styles = StyleSheet.create({
     fontSize: 16,
     fontWeight: '600',
     color: '#ffffff',
+  },
+  row: {
+    flexDirection: 'row',
+    gap: 12,
+    marginTop: 12,
   },
 });

@@ -1,5 +1,8 @@
 import * as Sentry from '@sentry/react-native';
 import * as ImagePicker from 'expo-image-picker';
+import { redactBreadcrumb, redactEvent } from './sentryRedaction';
+
+export { hashUserIdentifier } from './sentryRedaction';
 
 // ===== Sentry 崩溃监控初始化 =====
 //
@@ -85,6 +88,15 @@ export function initSentry(): void {
     enableNativeFramesTracking: true,
     // JS 事件循环 stall 检测，stall 时长作为 measurement 上报
     enableStallTracking: true,
+    // 显式关闭默认 PII 采集（SDK 默认值即 false，显式声明固化）；
+    // beforeSend/beforeBreadcrumb 为脱敏兜底，不改变现有采样率配置
+    sendDefaultPii: false,
+    beforeSend(event) {
+      return redactEvent(event);
+    },
+    beforeBreadcrumb(breadcrumb) {
+      return redactBreadcrumb(breadcrumb);
+    },
     integrations: [sentryNavigationIntegration, sentryFeedbackIntegration],
   });
 }

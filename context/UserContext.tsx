@@ -2,6 +2,7 @@ import React, { createContext, useContext, useState, ReactNode, useEffect } from
 import * as Sentry from '@sentry/react-native';
 import { getUserInfo, UserInfo } from '../services/user';
 import { getAuthToken } from '@/utils/authStorage';
+import { hashUserIdentifier } from '@/utils/sentry';
 
 interface UserContextType {
   userInfo: UserInfo | null;
@@ -60,8 +61,8 @@ export const UserProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
   useEffect(() => {
     if (userInfo) {
       Sentry.setUser({
-        id: String(userInfo.id),
-        username: userInfo.username,
+        id: hashUserIdentifier(String(userInfo.id)),
+        // username 不再上报原始值
       });
     } else {
       Sentry.setUser(null);

@@ -20,7 +20,7 @@ import { loadServerConfig, isServerConfigured } from './utils/serverConfig';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 // 导入公共类型定义
 import { RootStackParamList } from './types/navigation';
-import { navigationRef } from './utils/navigationRef';
+import { navigationRef, resetToLogin } from './utils/navigationRef';
 import { CategoryProvider } from './context/CategoryContext';
 import { UserProvider } from './context/UserContext';
 import { useReminderScheduler } from './hooks/useReminderScheduler';
@@ -63,7 +63,7 @@ function App() {
   }
 
   return (
-    <ErrorBoundary>
+    <ErrorBoundary onRelogin={() => resetToLogin()}>
     <FeedbackWidgetProvider>
     <GestureHandlerRootView style={styles.container}>
       <SafeAreaProvider>
