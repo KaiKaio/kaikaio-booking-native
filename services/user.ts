@@ -7,10 +7,6 @@ export interface UserInfo {
   avatar: string,
 }
 
-export interface UpdateUsernameParams {
-  username: string;
-}
-
 export interface UpdatePasswordParams {
   oldPassword: string;
   newPassword: string;
@@ -24,14 +20,6 @@ export interface UpdateAvatarParams {
 export const getUserInfo = async (): Promise<{ data: UserInfo }> => {
   return request('/api/user/get_userinfo', {
     method: 'GET',
-  });
-};
-
-// 更新用户名
-export const updateUsername = async (params: UpdateUsernameParams): Promise<{ msg: string }> => {
-  return request('/api/user/edit_userinfo', {
-    method: 'POST',
-    body: JSON.stringify(params),
   });
 };
 
@@ -52,7 +40,7 @@ export const updateAvatar = async (params: UpdateAvatarParams): Promise<{ msg: s
 };
 
 // 上传头像图片
-export const uploadAvatar = async (uri: string): Promise<{ data: { url: string } }> => {
+export const uploadAvatar = async (uri: string): Promise<{ code: number, msg: string, data: { url: string } | null }> => {
   const formData = new FormData();
   const filename = uri.split('/').pop() || 'avatar.jpg';
   const match = /\.(\w+)$/.exec(filename);

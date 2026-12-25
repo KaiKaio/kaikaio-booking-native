@@ -24,7 +24,7 @@ import Icon from 'react-native-vector-icons/MaterialIcons';
 import { RootStackParamList } from '../types/navigation';
 import { useUser } from '../context/UserContext';
 import { useCategory } from '../context/CategoryContext';
-import { updateUsername, updatePassword, updateAvatar, uploadAvatar } from '../services/user';
+import { updatePassword, updateAvatar, uploadAvatar } from '../services/user';
 import { setPublicKey, encryptWithOAEP } from '@/utils/encryption';
 import { isSentryEnabled, showSentryFeedback } from '@/utils/sentry';
 import { theme } from '@/theme';
@@ -48,12 +48,10 @@ const Account = () => {
   const { resetCategories } = useCategory();
 
   // Modal states
-  const [usernameModalVisible, setUsernameModalVisible] = useState(false);
   const [passwordModalVisible, setPasswordModalVisible] = useState(false);
   const [avatarModalVisible, setAvatarModalVisible] = useState(false);
 
   // Form states
-  const [newUsername, setNewUsername] = useState('');
   const [oldPassword, setOldPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -214,27 +212,6 @@ const Account = () => {
     }
   };
 
-  // 修改用户名
-  const handleUpdateUsername = async () => {
-    if (!newUsername.trim()) {
-      Alert.alert('提示', '请输入用户名');
-      return;
-    }
-    setSubmitting(true);
-    try {
-      await updateUsername({ username: newUsername.trim() });
-      updateUserInfo({ username: newUsername.trim() });
-      setUsernameModalVisible(false);
-      setNewUsername('');
-      Alert.alert('成功', '用户名修改成功');
-    } catch (error) {
-      const errorMsg = error instanceof Error ? error.message : '修改失败';
-      Alert.alert('错误', errorMsg);
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
   // 修改密码
   const handleUpdatePassword = async () => {
     if (!oldPassword || !newPassword || !confirmPassword) {
@@ -296,17 +273,18 @@ const Account = () => {
       setSubmitting(true);
       try {
         const res = await uploadAvatar(localAvatarUri);
-        if (res.data?.url) {
-          const updateRes = await updateAvatar({ avatar: res.data.url });
-          if (updateRes.code !== 200) {
-            throw new Error('头像修改失败');
-          }
-          updateUserInfo({ avatar: res.data.url });
-          setAvatarModalVisible(false);
-          setLocalAvatarUri(null);
-          setAvatarUrl('');
-          Alert.alert('成功', '头像修改成功');
+        if (res.code !== 200 || !res.data?.url) {
+          throw new Error(res.msg || '头像上传失败');
         }
+        const updateRes = await updateAvatar({ avatar: res.data.url });
+        if (updateRes.code !== 200) {
+          throw new Error(updateRes.msg || '头像修改失败');
+        }
+        updateUserInfo({ avatar: res.data.url });
+        setAvatarModalVisible(false);
+        setLocalAvatarUri(null);
+        setAvatarUrl('');
+        Alert.alert('成功', '头像修改成功');
       } catch (error) {
         const errorMsg = error instanceof Error ? error.message : '上传失败';
         Alert.alert('错误', errorMsg);
@@ -323,7 +301,10 @@ const Account = () => {
     }
     setSubmitting(true);
     try {
-      await updateAvatar({ avatar: avatarUrl.trim() });
+      const updateRes = await updateAvatar({ avatar: avatarUrl.trim() });
+      if (updateRes.code !== 200) {
+        throw new Error(updateRes.msg || '头像修改失败');
+      }
       updateUserInfo({ avatar: avatarUrl.trim() });
       setAvatarModalVisible(false);
       setAvatarUrl('');
@@ -396,23 +377,16 @@ const Account = () => {
           </View>
         </TouchableOpacity>
 
-        {/* 用户名 */}
-        <TouchableOpacity
-          style={styles.infoRow}
-          onPress={() => {
-            setNewUsername(userInfo?.username || '');
-            setUsernameModalVisible(true);
-          }}
-        >
+        {/* 用户名（登录名不支持修改） */}
+        <View style={styles.infoRow}>
           <View style={styles.infoLeft}>
             <Icon name="person" size={24} color={theme.colors.primary} />
             <Text style={styles.infoLabel}>用户名</Text>
           </View>
           <View style={styles.infoRight}>
             <Text style={styles.infoValue}>{userInfo?.username || '未设置'}</Text>
-            <Icon name="chevron-right" size={24} color={theme.colors.text.placeholder} />
           </View>
-        </TouchableOpacity>
+        </View>
 
         {/* 修改密码 */}
         <TouchableOpacity
@@ -493,52 +467,6 @@ const Account = () => {
         <Text style={styles.logoutText}>退出登录</Text>
       </TouchableOpacity>
       </ScrollView>
-
-      {/* 修改用户名 Modal */}
-      <Modal
-        animationType="fade"
-        transparent={true}
-        visible={usernameModalVisible}
-        onRequestClose={() => setUsernameModalVisible(false)}
-      >
-        <KeyboardAvoidingView
-          style={styles.modalOverlay}
-          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-        >
-          <View style={styles.modalContent}>
-            <Text style={styles.modalTitle}>修改用户名</Text>
-            <TextInput
-              style={styles.input}
-              placeholder="请输入新用户名"
-              placeholderTextColor={theme.colors.text.placeholder}
-              value={newUsername}
-              onChangeText={setNewUsername}
-              autoCapitalize="none"
-              autoCorrect={false}
-            />
-            <View style={styles.modalButtons}>
-              <TouchableOpacity
-                style={[styles.modalButton, styles.cancelButton]}
-                onPress={() => {
-                  setUsernameModalVisible(false);
-                  setNewUsername('');
-                }}
-              >
-                <Text style={styles.cancelButtonText}>取消</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={[styles.modalButton, styles.confirmButton]}
-                onPress={handleUpdateUsername}
-                disabled={submitting}
-              >
-                <Text style={styles.confirmButtonText}>
-                  {submitting ? '提交中...' : '确认'}
-                </Text>
-              </TouchableOpacity>
-            </View>
-          </View>
-        </KeyboardAvoidingView>
-      </Modal>
 
       {/* 修改密码 Modal */}
       <Modal
