@@ -12,6 +12,10 @@ import {
   MonthListResponse,
   DailyBill,
   BillDetail,
+  TrashBill,
+  TrashListParams,
+  TrashListResponse,
+  TrashListResponseData,
 } from '../types/bill';
 import { getBillMonthCacheKeyForAccount } from '@/utils/storage';
 import { mergeDailyBillPages } from '../utils/billPaging';
@@ -233,5 +237,45 @@ export const moveBillToBook = async (
   return request('/api/bill/moveBook', {
     method: 'POST',
     body: JSON.stringify({ id, book_id: bookId }),
+  });
+};
+
+// ===== 回收站（issue #30） =====
+/** 回收站列表单页大小（后端上限 100） */
+export const TRASH_PAGE_SIZE = 20;
+
+// 回收站列表：本用户指定账本 30 天保留期内的已删除账单，按 deleted_at 倒序
+export const getTrashList = async (params: TrashListParams = {}): Promise<TrashListResponseData> => {
+  const queryString = new URLSearchParams({
+    page: (params.page ?? 1).toString(),
+    page_size: (params.page_size ?? TRASH_PAGE_SIZE).toString(),
+    book_id: (params.book_id ?? 0).toString(),
+  }).toString();
+
+  const res: TrashListResponse = await request(`/api/bill/trashList?${queryString}`, {
+    method: 'GET',
+  });
+  const data = res?.data;
+  return {
+    total: Number(data?.total) || 0,
+    totalPage: Number(data?.totalPage) || 0,
+    list: Array.isArray(data?.list) ? (data!.list as TrashBill[]) : [],
+  };
+};
+
+// 恢复回收站账单：成功返回恢复后的完整账单；超 30 天（业务码 410）、不存在/他人（404）抛 ApiBusinessError
+export const restoreBill = async (id: number): Promise<BillDetail | null> => {
+  const res: { code: number; msg?: string; data: BillDetail | null } = await request('/api/bill/restore', {
+    method: 'POST',
+    body: JSON.stringify({ id }),
+  });
+  return res?.data ?? null;
+};
+
+// 彻底删除回收站账单：仅回收站中账单可删除（业务码 400）、不存在（404）抛 ApiBusinessError
+export const purgeBill = async (id: number): Promise<void> => {
+  await request('/api/bill/purge', {
+    method: 'POST',
+    body: JSON.stringify({ id }),
   });
 };

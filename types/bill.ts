@@ -99,3 +99,37 @@ export interface EarliestItemDateResponse {
 }
 
 export type MonthListResponse = ApiResponse<string[]>; // ["2020/11", "2020/12", "2021/01", ...]
+
+// ===== 回收站（issue #30） =====
+export interface TrashBill {
+  id: number;
+  book_id: number;
+  pay_type: '1' | '2' | number;
+  amount: string | number;
+  date: string;
+  type_id: number;
+  type_name: string;
+  remark: string;
+  client_local_id?: string;
+  version: number;
+  deleted_at: string;
+  expire_at: string;
+}
+
+export interface TrashListParams {
+  page?: number;
+  page_size?: number;
+  book_id?: number;
+}
+
+export interface TrashListResponseData {
+  total: number;
+  totalPage: number;
+  list: TrashBill[];
+}
+
+export interface TrashListResponse {
+  code: number;
+  msg?: string;
+  data: TrashListResponseData | null;
+}
