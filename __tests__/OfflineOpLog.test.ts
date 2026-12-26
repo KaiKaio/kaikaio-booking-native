@@ -24,7 +24,7 @@ const makeUpdateOp = (overrides: Partial<OfflineOp> = {}): OfflineOp => ({
   clientOpId: 'op_base',
   entityId: '100',
   baseVersion: 0,
-  payload: { amount: '10.00', billId: 100 },
+  payload: { amount: 10, billId: 100 },
   status: 'pending',
   createdAt: 1000,
   ...overrides,
@@ -35,17 +35,17 @@ describe('OfflineOpLog: mergeOpForEntity', () => {
     const existing = makeUpdateOp({
       clientOpId: 'op_a',
       createdAt: 100,
-      payload: { amount: '10.00', remark: '旧备注', billId: 5 },
+      payload: { amount: 10, remark: '旧备注', billId: 5 },
     });
     const incoming = makeUpdateOp({
       clientOpId: 'op_b',
       createdAt: 200,
-      payload: { amount: '20.00', billId: 5 },
+      payload: { amount: 20, billId: 5 },
     });
 
     const merged = mergeOpForEntity(existing, incoming);
     expect(merged.payload).toEqual({
-      amount: '20.00',
+      amount: 20,
       remark: '旧备注',
       billId: 5,
     });
@@ -101,11 +101,11 @@ describe('OfflineOpLog: isDeleteIdempotentSuccess', () => {
 describe('OfflineOpLog: legacyBillToAddOp', () => {
   it('旧 SubItem 正确映射为 add op（failed/retryParams/localOnly）', () => {
     const retryParams = {
-      amount: '12.00',
+      amount: 12,
       type_id: 3,
       type_name: '餐饮',
       date: 1700000000000,
-      pay_type: '1',
+      pay_type: 1,
       remark: '午饭',
       client_local_id: 'local_1',
     };
@@ -123,7 +123,7 @@ describe('OfflineOpLog: legacyBillToAddOp', () => {
     expect(op.status).toBe('failed');
     expect(op.createdAt).toBe(0);
     expect(op.localOnly).toBe(true);
-    expect(op.payload.amount).toBe('12.00');
+    expect(op.payload.amount).toBe(12);
     expect(op.payload.client_local_id).toBe('local_1');
     expect(op.retryParams).toEqual(retryParams);
 
@@ -131,7 +131,7 @@ describe('OfflineOpLog: legacyBillToAddOp', () => {
       id: 88,
       localId: 'local_2',
       syncStatus: 'syncing',
-      retryParams: { amount: '1.00', client_local_id: 'local_2' },
+      retryParams: { amount: 1, client_local_id: 'local_2' },
     });
     expect(positiveBillOp.status).toBe('pending');
     expect(positiveBillOp.localOnly).toBe(false);
@@ -151,11 +151,11 @@ describe('OfflineOpLog: getPendingOps 合并', () => {
         localId: 'local_legacy',
         syncStatus: 'failed',
         retryParams: {
-          amount: '5.00',
+          amount: 5,
           type_id: 1,
           type_name: '餐饮',
           date: 1,
-          pay_type: '1',
+          pay_type: 1,
           remark: '',
           client_local_id: 'local_legacy',
         },
@@ -165,7 +165,7 @@ describe('OfflineOpLog: getPendingOps 合并', () => {
         localId: 'local_dup',
         syncStatus: 'syncing',
         retryParams: {
-          amount: '6.00',
+          amount: 6,
           client_local_id: 'local_dup',
         },
       },
@@ -176,7 +176,7 @@ describe('OfflineOpLog: getPendingOps 合并', () => {
         clientOpId: 'local_dup',
         entityId: 'local_dup',
         baseVersion: 0,
-        payload: { amount: '9.00', client_local_id: 'local_dup' },
+        payload: { amount: 9, client_local_id: 'local_dup' },
         status: 'pending',
         createdAt: 1,
         localOnly: true,
@@ -186,7 +186,7 @@ describe('OfflineOpLog: getPendingOps 合并', () => {
         clientOpId: 'op_u1',
         entityId: '88',
         baseVersion: 0,
-        payload: { amount: '7.00', billId: 88 },
+        payload: { amount: 7, billId: 88 },
         status: 'pending',
         createdAt: 2,
       },
@@ -194,7 +194,7 @@ describe('OfflineOpLog: getPendingOps 合并', () => {
 
     const ops = await getPendingOps(account);
     expect(ops.map(op => op.entityId)).toEqual(['local_legacy', 'local_dup', '88']);
-    expect(ops.find(op => op.entityId === 'local_dup')?.payload.amount).toBe('9.00');
+    expect(ops.find(op => op.entityId === 'local_dup')?.payload.amount).toBe(9);
     expect(ops.find(op => op.entityId === 'local_legacy')?.op).toBe('add');
     expect(ops.find(op => op.entityId === '88')?.op).toBe('update');
   });
@@ -209,17 +209,17 @@ describe('OfflineOpLog: enqueue 幂等与串行', () => {
     const account = 'user_enqueue';
     const first = await enqueueUpdateOp(account, {
       entityId: '10',
-      payload: { amount: '1.00', remark: 'a', billId: 10 },
+      payload: { amount: 1, remark: 'a', billId: 10 },
     });
     const second = await enqueueUpdateOp(account, {
       entityId: '10',
-      payload: { amount: '2.00', billId: 10 },
+      payload: { amount: 2, billId: 10 },
     });
 
     expect(second.op).toBe('update');
     expect(second.clientOpId).toBe(first.clientOpId);
     expect(second.createdAt).toBe(first.createdAt);
-    expect(second.payload).toEqual({ amount: '2.00', remark: 'a', billId: 10 });
+    expect(second.payload).toEqual({ amount: 2, remark: 'a', billId: 10 });
 
     let ops = await loadOfflineOps(account);
     expect(ops).toHaveLength(1);
@@ -271,11 +271,11 @@ describe('OfflineOpLog: syncOfflineOps', () => {
         localId: 'local_ok',
         syncStatus: 'failed',
         retryParams: {
-          amount: '12.00',
+          amount: 12,
           type_id: 1,
           type_name: '餐饮',
           date: 1,
-          pay_type: '1',
+          pay_type: 1,
           remark: '',
           client_local_id: 'local_ok',
         },
@@ -305,7 +305,7 @@ describe('OfflineOpLog: syncOfflineOps', () => {
         localId: 'local_fail',
         syncStatus: 'syncing',
         retryParams: {
-          amount: '8.00',
+          amount: 8,
           client_local_id: 'local_fail',
         },
       },
@@ -345,7 +345,7 @@ describe('OfflineOpLog: syncOfflineOps', () => {
     const account = 'sync_update_fail';
     const op = await enqueueUpdateOp(account, {
       entityId: '7',
-      payload: { amount: '3.00', billId: 7 },
+      payload: { amount: 3, billId: 7 },
     });
     const res = await syncOfflineOps(account, {
       addBill: jest.fn(),
@@ -389,7 +389,7 @@ describe('OfflineOpLog: 墓碑与补偿删除', () => {
         id: -1,
         localId: 'local_x',
         syncStatus: 'failed',
-        retryParams: { amount: '1.00', client_local_id: 'local_x' },
+        retryParams: { amount: 1, client_local_id: 'local_x' },
       },
     ]);
     await cancelLocalAdd(account, 'local_x');
@@ -422,11 +422,11 @@ describe('OfflineOpLog: updatePendingOpPayload', () => {
         rawAmount: 10,
         syncStatus: 'failed',
         retryParams: {
-          amount: '10.00',
+          amount: 10,
           type_id: 1,
           type_name: '旧分类',
           date: 1000,
-          pay_type: '1',
+          pay_type: 1,
           remark: '旧备注',
           client_local_id: 'local_edit',
         },
@@ -434,11 +434,11 @@ describe('OfflineOpLog: updatePendingOpPayload', () => {
     ]);
 
     await updatePendingOpPayload(account, 'local_edit', {
-      amount: '20.00',
+      amount: 20,
       type_id: 2,
       type_name: '新分类',
       date: 2000,
-      pay_type: '1',
+      pay_type: 1,
       remark: '新备注',
     });
 
@@ -446,11 +446,11 @@ describe('OfflineOpLog: updatePendingOpPayload', () => {
     expect(bills[0].type).toBe('新分类');
     expect(bills[0].remark).toBe('新备注');
     expect(bills[0].rawAmount).toBe(20);
-    expect(bills[0].retryParams.amount).toBe('20.00');
+    expect(bills[0].retryParams.amount).toBe(20);
     expect(bills[0].retryParams.client_local_id).toBe('local_edit');
     expect(bills[0].syncStatus).toBe('failed');
 
     const ops = await getPendingOps(account);
-    expect(ops[0].payload.amount).toBe('20.00');
+    expect(ops[0].payload.amount).toBe(20);
   });
 });

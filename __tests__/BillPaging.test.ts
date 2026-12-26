@@ -3,8 +3,8 @@ import type { BillDetail, DailyBill } from '../types/bill';
 
 const makeBill = (id: number, overrides: Partial<BillDetail> = {}): BillDetail => ({
   id,
-  pay_type: '1',
-  amount: '10.00',
+  pay_type: 1,
+  amount: 10,
   date: '2026-12-01',
   type_id: 1,
   type_name: '餐饮',
@@ -69,8 +69,8 @@ describe('billPaging', () => {
           {
             date: '2026-12-01',
             bills: [
-              makeBill(5, { amount: '10.00' }),
-              makeBill(6, { amount: '20.00' }),
+              makeBill(5, { amount: 10 }),
+              makeBill(6, { amount: 20 }),
             ],
           },
         ],
@@ -78,8 +78,8 @@ describe('billPaging', () => {
           {
             date: '2026-12-01',
             bills: [
-              makeBill(5, { amount: '99.00', remark: 'updated' }),
-              makeBill(7, { amount: '30.00' }),
+              makeBill(5, { amount: 99, remark: 'updated' }),
+              makeBill(7, { amount: 30 }),
             ],
           },
         ],
@@ -91,7 +91,7 @@ describe('billPaging', () => {
       expect(merged[0].bills.map(bill => bill.id)).toEqual([5, 6, 7]);
       expect(merged[0].bills.find(bill => bill.id === 5)).toMatchObject({
         id: 5,
-        amount: '99.00',
+        amount: 99,
         remark: 'updated',
       });
       expect(merged[0].bills.filter(bill => bill.id === 5)).toHaveLength(1);

@@ -58,8 +58,8 @@ const CategoryDetails: React.FC<CategoryDetailsProps> = ({ navigation, route }) 
       let dailyIncome = 0;
 
       const items: SubItem[] = daily.bills.map((bill: BillDetail) => {
-        const amount = parseFloat(bill.amount);
-        const isExpense = bill.pay_type === '1';
+        const amount = bill.amount;
+        const isExpense = bill.pay_type === 1;
         const displayAmount = isExpense ? -amount : amount;
 
         if (isExpense) {
@@ -75,7 +75,7 @@ const CategoryDetails: React.FC<CategoryDetailsProps> = ({ navigation, route }) 
           remark: bill.remark,
           amount: displayAmount,
           typeId: bill.type_id,
-          payType: bill.pay_type,
+          payType: String(bill.pay_type) as '1' | '2',
           date: bill.date,
           rawAmount: amount,
         };
@@ -181,11 +181,11 @@ const CategoryDetails: React.FC<CategoryDetailsProps> = ({ navigation, route }) 
     const timestamp = new Date(billData.date).getTime();
     const params = {
       id: editingId,
-      amount: billData.amount.toFixed(2),
+      amount: billData.amount,
       type_id: billData.category,
       type_name: billData.categoryName,
       date: timestamp,
-      pay_type: billData.type,
+      pay_type: Number(billData.type),
       remark: billData.remark || ''
     };
 

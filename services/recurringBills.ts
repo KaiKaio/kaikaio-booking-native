@@ -139,11 +139,11 @@ export function collectDueDates(bill: RecurringBill, today: string): string[] {
  */
 export function buildAddBillParams(bill: RecurringBill, dueDate: string): AddBillParams {
   return {
-    amount: bill.amount.toFixed(2),
+    amount: bill.amount,
     type_id: bill.categoryId,
     type_name: bill.categoryName,
     date: new Date(dueDate).getTime(),
-    pay_type: bill.type,
+    pay_type: Number(bill.type),
     remark: `[周期]${bill.name}|cfg:${bill.id}|due:${dueDate}`,
   };
 }

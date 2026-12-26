@@ -60,11 +60,11 @@ export const usePendingBillQueue = ({
     if (isNaN(d.getTime())) return;
     const dateStr = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
     const info: PostBillInfo = {
-      amount: parseFloat(retryParams.amount),
+      amount: Number(retryParams.amount),
       category: retryParams.type_id,
       categoryName: retryParams.type_name,
       date: dateStr,
-      type: String(retryParams.pay_type) === '2' ? '2' : '1',
+      type: retryParams.pay_type === 2 ? '2' : '1',
       bookId: retryParams.book_id ?? 0,
     };
     runPostBillEffects(info, showToast);

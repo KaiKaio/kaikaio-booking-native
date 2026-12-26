@@ -31,8 +31,8 @@ export const transformDailyBills = (
     let dailyIncome = 0;
 
     const items: SubItem[] = daily.bills.map((bill: BillDetail) => {
-      const amount = parseFloat(bill.amount);
-      const isExpense = bill.pay_type === '1';
+      const amount = bill.amount;
+      const isExpense = bill.pay_type === 1;
       const displayAmount = isExpense ? -amount : amount;
 
       if (isExpense) {
@@ -48,7 +48,7 @@ export const transformDailyBills = (
         remark: bill.remark,
         amount: displayAmount,
         typeId: bill.type_id,
-        payType: bill.pay_type,
+        payType: String(bill.pay_type) as '1' | '2',
         date: bill.date,
         rawAmount: amount,
         ...(bill.book_id !== undefined ? { bookId: bill.book_id } : {}),
@@ -137,8 +137,8 @@ export const buildSubItemFromServer = (
   bill: BillDetail,
   getCategoryIcon: (name: string) => string
 ): SubItem => {
-  const payType = bill.pay_type;
-  const amountAbs = parseFloat(String(bill.amount));
+  const payType = String(bill.pay_type) as '1' | '2';
+  const amountAbs = bill.amount;
 
   return {
     id: bill.id,
@@ -179,11 +179,11 @@ export const optimisticAddBill = (
     localId,
     ...(bookId !== undefined ? { bookId } : {}),
     retryParams: {
-      amount: billData.amount.toFixed(2),
+      amount: billData.amount,
       type_id: billData.category,
       type_name: billData.categoryName,
       date: new Date(billData.date).getTime(),
-      pay_type: billData.type,
+      pay_type: Number(billData.type), // API 契约 pay_type 为 number
       remark: billData.remark || '',
       client_local_id: localId,
       ...(bookId !== undefined ? { book_id: bookId } : {}),

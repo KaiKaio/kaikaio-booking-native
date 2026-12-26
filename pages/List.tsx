@@ -324,11 +324,11 @@ const List = () => {
     // 将日期转换为时间戳（毫秒）
     const timestamp = new Date(billData.date).getTime();
     const params = {
-      amount: billData.amount.toFixed(2),
+      amount: billData.amount,
       type_id: billData.category,
       type_name: billData.categoryName,
       date: timestamp,
-      pay_type: billData.type,
+      pay_type: Number(billData.type),
       remark: billData.remark || '',
       book_id: currentBookId,
     };

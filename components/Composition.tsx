@@ -32,7 +32,7 @@ const Composition: React.FC<CompositionProps> = ({ data }) => {
   const targetType = type === 'expense' ? '1' : '2';
 
   const filteredData = useMemo(
-    () => data.filter(item => String(item.pay_type) === targetType),
+    () => data.filter(item => item.pay_type === Number(targetType)),
     [data, targetType],
   );
 
@@ -285,7 +285,7 @@ const Composition: React.FC<CompositionProps> = ({ data }) => {
             navigation.navigate('CategoryDetails', {
               type_id: item.type_id,
               type_name: item.type_name,
-              pay_type: targetType as '1' | '2',
+              pay_type: Number(targetType) as 1 | 2,
             });
           };
 

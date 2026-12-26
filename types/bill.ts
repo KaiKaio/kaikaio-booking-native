@@ -11,8 +11,8 @@ export interface BillParams {
 
 export interface BillDetail {
   id: number;
-  pay_type: '1' | '2'; // "1" might be expense, "2" income? The user example shows "1" for expense items like "Entertainment"
-  amount: string;
+  pay_type: number; // 1=支出, 2=收入（后端 normalizePayType 归一）
+  amount: number; // 后端 normalizeAmount 归一，恒为 number
   date: string;
   type_id: number;
   type_name: string;
@@ -51,11 +51,11 @@ export interface BillData {
 }
 
 export interface AddBillParams {
-  amount: string;
+  amount: number;
   type_id: number;
   type_name: string;
   date: number;
-  pay_type: '1' | '2';
+  pay_type: number;
   remark?: string;
   client_local_id?: string; // 本地生成的唯一 ID，用于同步后匹配
   book_id?: number; // 0 = 默认账本
@@ -76,7 +76,8 @@ export interface UpdateBillResponse {
 export interface StatisticsData {
   type_id: number;
   type_name: string;
-  pay_type: string;
+  pay_type: number;
+  amount: number;
   number: number;
 }
 

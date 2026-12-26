@@ -164,11 +164,11 @@ describe('账单接口透传 book_id（issue #28）', () => {
     mockRequest.mockResolvedValueOnce({ code: 200, data: null });
     const { addBill } = require('../services/bill');
     await addBill({
-      amount: '12.00',
+      amount: 12,
       type_id: 1,
       type_name: '餐饮',
       date: 1,
-      pay_type: '1',
+      pay_type: 1,
       book_id: 3,
     });
     expect(JSON.parse(mockRequest.mock.calls[0][1].body)).toMatchObject({ book_id: 3 });

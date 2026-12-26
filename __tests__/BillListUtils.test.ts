@@ -64,8 +64,8 @@ describe('BillListUtils', () => {
           bills: [
             {
               id: 11,
-              pay_type: '1',
-              amount: '12.50',
+              pay_type: 1,
+              amount: 12.5,
               date: '2026-12-01',
               type_id: 1,
               type_name: '餐饮',
@@ -74,8 +74,8 @@ describe('BillListUtils', () => {
             },
             {
               id: 12,
-              pay_type: '2',
-              amount: '20.50',
+              pay_type: 2,
+              amount: 20.5,
               date: '2026-12-01',
               type_id: 2,
               type_name: '工资',
@@ -179,8 +179,8 @@ describe('BillListUtils', () => {
   it('buildSubItemFromServer 保留 client_local_id 为 localId 并区分收支符号', () => {
     const base: BillDetail = {
       id: 21,
-      pay_type: '1',
-      amount: '18.8',
+      pay_type: 1,
+      amount: 18.8,
       date: '2026-12-07',
       type_id: 3,
       type_name: '交通',
@@ -202,7 +202,7 @@ describe('BillListUtils', () => {
     });
 
     const income = buildSubItemFromServer(
-      { ...base, id: 22, pay_type: '2', client_local_id: undefined },
+      { ...base, id: 22, pay_type: 2, client_local_id: undefined },
       iconOf
     );
     expect(income.amount).toBe(18.8);
@@ -318,11 +318,11 @@ describe('BillListUtils', () => {
       rawAmount: 12.5,
     });
     expect(item.retryParams).toEqual({
-      amount: '12.50',
+      amount: 12.5,
       type_id: 7,
       type_name: '餐饮',
       date: timestamp,
-      pay_type: '1',
+      pay_type: 1,
       remark: '午饭',
       client_local_id: item.localId,
     });

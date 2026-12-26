@@ -13,11 +13,11 @@ export type OfflineOpType = 'add' | 'update' | 'delete';
 export type OfflineOpStatus = 'pending' | 'failed';
 
 export interface OfflineOpLogPayload {
-  amount?: string;
+  amount?: number;
   type_id?: number;
   type_name?: string;
   date?: number;
-  pay_type?: '1' | '2';
+  pay_type?: number; // 1=支出, 2=收入
   remark?: string;
   client_local_id?: string;
   billId?: number; // update/delete 目标 server id
@@ -310,10 +310,10 @@ export function updatePendingOpPayload(
         ...compacted,
         client_local_id: bill.localId,
       };
-      const nextPayType = compacted.pay_type ?? bill.payType;
+      const nextPayType = compacted.pay_type !== undefined ? Number(compacted.pay_type) : Number(bill.payType);
       const parsedAmount =
         compacted.amount !== undefined
-          ? parseFloat(compacted.amount)
+          ? Number(compacted.amount)
           : bill.rawAmount ?? Math.abs(bill.amount);
       const amountAbs = Number.isFinite(parsedAmount)
         ? parsedAmount
@@ -323,9 +323,9 @@ export function updatePendingOpPayload(
         type: compacted.type_name ?? bill.type,
         typeId: compacted.type_id ?? bill.typeId,
         remark: compacted.remark ?? bill.remark,
-        payType: nextPayType,
+        payType: String(nextPayType) as '1' | '2',
         rawAmount: amountAbs,
-        amount: nextPayType === '1' ? -amountAbs : amountAbs,
+        amount: nextPayType === 1 ? -amountAbs : amountAbs,
         date: compacted.date !== undefined ? String(compacted.date) : bill.date,
         retryParams: nextRetryParams,
       };
@@ -445,6 +445,14 @@ export function cancelLocalAdd(account: string, localId: string): Promise<void> 
       console.error('Failed to remove pending bill on cancel', error);
     }
   });
+}
+
+/** 离线队列历史数据兼容：pay_type/amount 可能以 string 持久化，回放前归一为 number */
+export function normalizeOfflineBillPayload(payload: OfflineOpLogPayload): OfflineOpLogPayload {
+  const out: OfflineOpLogPayload = { ...payload };
+  if (out.pay_type !== undefined) out.pay_type = Number(out.pay_type);
+  if (out.amount !== undefined) out.amount = Number(out.amount);
+  return out;
 }
 
 export function legacyBillToAddOp(_account: string, bill: any): OfflineOp {
@@ -590,7 +598,8 @@ export async function syncOfflineOps(
 
       if (op.op === 'add') {
         try {
-          const res = await deps.addBill(op.retryParams ?? op.payload);
+          const params = normalizeOfflineBillPayload(op.retryParams ?? op.payload);
+          const res = await deps.addBill(params);
           if (res && res.code === 200) {
             await removeOfflineOp(account, op.clientOpId);
             try {
@@ -614,7 +623,7 @@ export async function syncOfflineOps(
       if (op.op === 'update') {
         const billId = op.payload.billId ?? Number(op.entityId);
         try {
-          const res = await deps.updateBill({ ...op.payload, id: billId });
+          const res = await deps.updateBill({ ...normalizeOfflineBillPayload(op.payload), id: billId });
           if (res && res.code === 200) {
             await removeOfflineOp(account, op.clientOpId);
             result.syncedUpdate.push(billId);

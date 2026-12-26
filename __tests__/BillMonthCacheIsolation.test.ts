@@ -39,8 +39,8 @@ const sampleList: DailyBill[] = [
     bills: [
       {
         id: 1,
-        pay_type: '1',
-        amount: '12.50',
+        pay_type: 1,
+        amount: 12.5,
         date: '2026-12-01',
         type_id: 1,
         type_name: '餐饮',
