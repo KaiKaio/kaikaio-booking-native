@@ -398,6 +398,20 @@ const Account = () => {
             <Icon name="chevron-right" size={24} color={theme.colors.text.placeholder} />
           </View>
         </TouchableOpacity>
+
+        {/* 回收站（已删账单 30 天内可恢复） */}
+        <TouchableOpacity
+          style={styles.infoRow}
+          onPress={() => navigation.navigate('Trash')}
+        >
+          <View style={styles.infoLeft}>
+            <Icon name="delete-outline" size={24} color={theme.colors.primary} />
+            <Text style={styles.infoLabel}>回收站</Text>
+          </View>
+          <View style={styles.infoRight}>
+            <Icon name="chevron-right" size={24} color={theme.colors.text.placeholder} />
+          </View>
+        </TouchableOpacity>
       </View>
 
       {/* P3：记账习惯激励（连记天数轻展示） */}
