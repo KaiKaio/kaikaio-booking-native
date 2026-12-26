@@ -24,6 +24,7 @@ export type SubItem = {
   localId?: string; // 本地唯一标识,用于乐观更新时定位
   retryParams?: AddBillParams; // 用于重试的参数
   opSyncStatus?: 'pending' | 'failed'; // 离线操作同步状态（预留）
+  bookId?: number; // 账单所属账本（0 = 默认账本）
 };
 
 // 定义 DailyBillGroup 类型
@@ -107,6 +108,7 @@ export type BillRowActions = {
   onDeleteServer?: (serverId: number) => Promise<void> | void;
   onEdit: (id: number) => void;
   onRetry: (localId: string) => Promise<void>;
+  onMoveToBook?: (id: number) => void;
 };
 
 const BillRowActionsContext = createContext<BillRowActions | null>(null);
@@ -153,6 +155,7 @@ const BillRowItemComponent: React.FC<BillRowProps> = ({ row, isHighlighted }) =>
         onDeleteServer={actions?.onDeleteServer}
         onEdit={actions?.onEdit}
         onRetry={actions?.onRetry}
+        onMoveToBook={actions?.onMoveToBook}
         {...subItem}
       />
     </View>

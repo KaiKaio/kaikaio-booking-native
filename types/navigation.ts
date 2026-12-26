@@ -24,5 +24,6 @@ export type RootStackParamList = {
   Personalization: undefined;
   RecurringBills: undefined;
   Sessions: undefined;
+  Books: undefined;
   // 若有其他路由，可在此添加
 };

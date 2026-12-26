@@ -28,7 +28,11 @@ type SyncStatus = 'syncing' | 'synced' | 'failed';
 
 type DataState = 'online' | 'offline-cached' | 'empty' | 'error';
 
-export const useBillListData = (getCategoryIcon: (name: string) => string) => {
+export const useBillListData = (
+  getCategoryIcon: (name: string) => string,
+  bookId: number = 0,
+  bookReady: boolean = true
+) => {
   const [refreshing, setRefreshing] = useState(false);
   const [data, setData] = useState<DailyBillGroup[]>([]);
   // 保持最新 data 可在稳定回调（handleEdit/handleRetrySync）中访问，避免回调依赖 data 频繁重建
@@ -51,24 +55,28 @@ export const useBillListData = (getCategoryIcon: (name: string) => string) => {
   const inflightAbortRef = useRef<AbortController | null>(null);
   // 月缓存写入防抖：连续请求只保留最后一次待写数据，避免整月全量重复写 AsyncStorage
   const cacheWriteTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const pendingCacheWriteRef = useRef<{ account: string; month: string; list: DailyBill[]; summary: { totalExpense: number; totalIncome: number } } | null>(null);
+  const currentBookIdRef = useRef(bookId);
+  useEffect(() => {
+    currentBookIdRef.current = bookId;
+  }, [bookId]);
+  const pendingCacheWriteRef = useRef<{ account: string; month: string; bookId: number; list: DailyBill[]; summary: { totalExpense: number; totalIncome: number } } | null>(null);
 
-  const scheduleBillMonthCacheWrite = useCallback((account: string, month: string, list: DailyBill[], monthSummary: { totalExpense: number; totalIncome: number }) => {
-    // 同一 (account, month) 覆盖待写数据；不同 (account, month) 立即写（切月不能丢）
+  const scheduleBillMonthCacheWrite = useCallback((account: string, month: string, list: DailyBill[], monthSummary: { totalExpense: number; totalIncome: number }, targetBookId: number) => {
+    // 同一 (account, bookId, month) 覆盖待写数据；不同键立即写（切月/切账本不能丢）
     const pending = pendingCacheWriteRef.current;
-    const sameKey = pending && pending.account === account && pending.month === month;
+    const sameKey = pending && pending.account === account && pending.month === month && pending.bookId === targetBookId;
     if (pendingCacheWriteRef.current && !sameKey) {
       if (cacheWriteTimerRef.current) clearTimeout(cacheWriteTimerRef.current);
-      saveBillMonthCache(pendingCacheWriteRef.current.account, pendingCacheWriteRef.current.month, pendingCacheWriteRef.current.list, pendingCacheWriteRef.current.summary)
+      saveBillMonthCache(pendingCacheWriteRef.current.account, pendingCacheWriteRef.current.month, pendingCacheWriteRef.current.list, pendingCacheWriteRef.current.summary, pendingCacheWriteRef.current.bookId)
         .catch(e => console.error('Failed to save month cache', e));
     }
-    pendingCacheWriteRef.current = { account, month, list, summary: monthSummary };
+    pendingCacheWriteRef.current = { account, month, bookId: targetBookId, list, summary: monthSummary };
     if (cacheWriteTimerRef.current) clearTimeout(cacheWriteTimerRef.current);
     cacheWriteTimerRef.current = setTimeout(() => {
       cacheWriteTimerRef.current = null;
       const p = pendingCacheWriteRef.current;
       pendingCacheWriteRef.current = null;
-      if (p) saveBillMonthCache(p.account, p.month, p.list, p.summary).catch(e => console.error('Failed to save month cache', e));
+      if (p) saveBillMonthCache(p.account, p.month, p.list, p.summary, p.bookId).catch(e => console.error('Failed to save month cache', e));
     }, 1500);
   }, []);
 
@@ -79,7 +87,7 @@ export const useBillListData = (getCategoryIcon: (name: string) => string) => {
     }
     const p = pendingCacheWriteRef.current;
     pendingCacheWriteRef.current = null;
-    if (p) saveBillMonthCache(p.account, p.month, p.list, p.summary).catch(e => console.error('Failed to save month cache', e));
+    if (p) saveBillMonthCache(p.account, p.month, p.list, p.summary, p.bookId).catch(e => console.error('Failed to save month cache', e));
   }, []);
 
   const [orderBy, setOrderBy] = useState<'ASC' | 'DESC'>('DESC');
@@ -120,8 +128,8 @@ export const useBillListData = (getCategoryIcon: (name: string) => string) => {
   }, []);
 
   const fetchBills = useCallback(async (isPullRefresh = false) => {
-    // 无currentDate时不发请求，避免重复请求和错误展示；
-    if (!currentDate) return;
+    // 无currentDate或账本未初始化时不发请求，避免重复请求和错误展示；
+    if (!currentDate || !bookReady) return;
 
     // 新请求发起时取消上一个在途请求，并用序列号保证只有最新请求能写 UI/缓存
     inflightAbortRef.current?.abort();
@@ -151,9 +159,13 @@ export const useBillListData = (getCategoryIcon: (name: string) => string) => {
       const account = await getActiveAccount();
       // 子 span：本地缓存读取（待同步账单 + 待同步删除 + 月份缓存）
       const cacheRead = await traceAsync('bill.load.cache', 'read local cache', async () => {
-        const pending = account ? await getPendingBills(account) : [];
+        // 待同步账单按所属账本过滤（旧数据无 book_id 视为默认账本）
+        const pending = (account ? await getPendingBills(account) : []).filter(pendingBill => {
+          const pendingBookId = pendingBill.retryParams?.book_id ?? pendingBill.bookId ?? 0;
+          return pendingBookId === bookId;
+        });
         const deletes = account ? await getPendingDeletes(account) : new Set<number>();
-        const cached = account ? await loadBillMonthCache(account, currentDate) : null;
+        const cached = account ? await loadBillMonthCache(account, currentDate, bookId) : null;
         return { pending, pendingDeletes: deletes, cached };
       });
       pendingBills = cacheRead.pending;
@@ -179,6 +191,7 @@ export const useBillListData = (getCategoryIcon: (name: string) => string) => {
         start,
         end,
         orderBy,
+        book_id: bookId,
         ...(selectedTypeId ? { type_id: selectedTypeId } : {})
       }, controller.signal));
 
@@ -198,7 +211,7 @@ export const useBillListData = (getCategoryIcon: (name: string) => string) => {
           scheduleBillMonthCacheWrite(account, currentDate, res.list, {
             totalExpense: res.totalExpense,
             totalIncome: res.totalIncome,
-          });
+          }, bookId);
         }
       }
     } catch (error) {
@@ -247,7 +260,7 @@ export const useBillListData = (getCategoryIcon: (name: string) => string) => {
         }
       }
     }
-  }, [currentDate, getCategoryIcon, mergePendingBills, orderBy, scheduleBillMonthCacheWrite, selectedTypeId]);
+  }, [bookId, bookReady, currentDate, getCategoryIcon, mergePendingBills, orderBy, scheduleBillMonthCacheWrite, selectedTypeId]);
 
   useEffect(() => {
     fetchBills();
@@ -316,6 +329,10 @@ export const useBillListData = (getCategoryIcon: (name: string) => string) => {
           groups.push(recalculateGroup(group.date, filteredItems));
         }
       });
+
+      if (nextItem.bookId !== undefined && nextItem.bookId !== currentBookIdRef.current) {
+        return groups;
+      }
 
       if (selectedTypeIdRef.current && nextItem.typeId !== selectedTypeIdRef.current) {
         return groups;

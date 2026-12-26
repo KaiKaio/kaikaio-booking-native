@@ -26,6 +26,7 @@ export interface PostBillInfo {
   categoryName: string;
   date: string; // YYYY-MM-DD
   type: '1' | '2';
+  bookId?: number; // 账单所属账本（0 = 默认账本）
 }
 
 /**
@@ -58,29 +59,30 @@ export async function runPostBillEffects(
     if (settings.budgetHintEnabled === false) return;
 
     const month = bill.date.substring(0, 7);
+    const bookId = bill.bookId ?? 0;
 
     // 未设置任何预算时跳过，减少无效请求
-    const listCache = await loadBudgetListCache(account);
+    const listCache = await loadBudgetListCache(account, bookId);
     if (listCache && !listCache.totalBudget && listCache.categoryBudgets.length === 0) {
       return;
     }
 
-    let progress = await fetchBudgetProgress(month);
+    let progress = await fetchBudgetProgress(month, bookId);
     if (!progress) {
-      progress = await loadBudgetProgressCache(account, month);
+      progress = await loadBudgetProgressCache(account, month, bookId);
     } else {
-      await saveBudgetProgressCache(account, progress);
+      await saveBudgetProgressCache(account, progress, bookId);
     }
     if (!progress) return;
 
-    const shownMap = await loadHintShownMap(account);
+    const shownMap = await loadHintShownMap(account, bookId);
     const alerts = detectBudgetAlerts(progress, shownMap);
     if (alerts.length === 0) return;
 
     for (const alert of alerts) {
       shownMap[alert.entryKey] = alert.level;
     }
-    await saveHintShownMap(account, shownMap);
+    await saveHintShownMap(account, shownMap, bookId);
     // 多条提示合并为一条，避免连续打扰
     notify(alerts.map(alert => alert.message).join('；'));
   } catch (error) {

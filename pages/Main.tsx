@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import {
   createBottomTabNavigator,
   BottomTabBarProps,
@@ -13,6 +13,7 @@ import { MainTabParamList } from '../types/navigation';
 import MainOverlays from './MainOverlays';
 import ErrorBoundary from '../components/ErrorBoundary';
 import { resetToLogin } from '../utils/navigationRef';
+import { useBook } from '../context/BookContext';
 
 const Tab = createBottomTabNavigator<MainTabParamList>();
 
@@ -56,6 +57,15 @@ const AccountTab = () => (
 );
 
 const Main = () => {
+  const { refreshBooks } = useBook();
+
+  // 进入主界面（含登录后）刷新账本列表并校验当前选中账本
+  useEffect(() => {
+    refreshBooks().catch(error => {
+      console.warn('Failed to refresh books', error);
+    });
+  }, [refreshBooks]);
+
   return (
     <>
       <Tab.Navigator

@@ -6,6 +6,7 @@ export interface BillParams {
   type_id?: number;
   page?: number;
   page_size?: number;
+  book_id?: number; // 0 = 默认账本
 }
 
 export interface BillDetail {
@@ -18,6 +19,7 @@ export interface BillDetail {
   remark: string;
   create_time: string;
   client_local_id?: string;
+  book_id?: number;
 }
 
 export interface DailyBill {
@@ -56,6 +58,7 @@ export interface AddBillParams {
   pay_type: '1' | '2';
   remark?: string;
   client_local_id?: string; // 本地生成的唯一 ID，用于同步后匹配
+  book_id?: number; // 0 = 默认账本
 }
 
 export interface AddBillResponse {
