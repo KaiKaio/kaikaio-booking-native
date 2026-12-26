@@ -19,6 +19,7 @@ import {
   loadBudgetProgressCache,
   saveBudgetProgressCache,
 } from '../services/budgets';
+import { useBook } from '../context/BookContext';
 
 // 预算进度条颜色：正常 / 接近上限（≥80%）/ 超支
 const budgetBarColor = (ratio: number) => {
@@ -57,6 +58,7 @@ const BudgetProgressRow: React.FC<{
 
 const Statistics = () => {
   const insets = useSafeAreaInsets();
+  const { currentBookId, currentBookName } = useBook();
   const [currentMonth, setCurrentMonth] = useState(() => {
     const now = new Date();
     return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
@@ -82,20 +84,20 @@ const Statistics = () => {
     setStreak(result);
   }, []);
 
-  // 拉取指定月份的预算进度（失败时回退本地缓存）
+  // 拉取指定月份的预算进度（失败时回退本地缓存，按当前账本隔离）
   const loadBudgetProgress = React.useCallback(async (month: string) => {
     const account = await getActiveAccount();
     if (!account) return;
-    let progress = await fetchBudgetProgress(month);
+    let progress = await fetchBudgetProgress(month, currentBookId);
     if (progress) {
-      await saveBudgetProgressCache(account, progress);
+      await saveBudgetProgressCache(account, progress, currentBookId);
     } else {
-      progress = await loadBudgetProgressCache(account, month);
+      progress = await loadBudgetProgressCache(account, month, currentBookId);
     }
     const hasBudget =
       !!progress && (!!progress.totalBudget || progress.categoryBudgets.length > 0);
     setBudgetProgress(hasBudget ? progress : null);
-  }, []);
+  }, [currentBookId]);
 
   const fetchData = React.useCallback(async (monthToFetch: string, isRefresh = false) => {
     const account = await getActiveAccount();
@@ -109,7 +111,7 @@ const Statistics = () => {
     let finalDataState: 'online' | 'offline-cached' | 'empty' | 'error' = 'online';
 
     try {
-      const monthCache = account ? await loadBillMonthCache(account, monthToFetch) : null;
+      const monthCache = account ? await loadBillMonthCache(account, monthToFetch, currentBookId) : null;
       if (monthCache && monthCache.statistics) {
         hasCache = true;
         setData(monthCache.statistics);
@@ -122,19 +124,20 @@ const Statistics = () => {
       const start = `${year}-${month}-01 00:00:00`;
       const end = `${year}-${month}-${lastDay} 23:59:59`;
 
-      const res = await getBillStatistics(start, end);
+      const res = await getBillStatistics(start, end, currentBookId);
       if (res.code === 200) {
         setData(res.data);
         finalDataState = res.data.total_data.length === 0 ? 'empty' : 'online';
         
-        // 缓存统计数据
+        // 缓存统计数据（按当前账本隔离）
         if (account) {
-          const currentCache = await loadBillMonthCache(account, monthToFetch);
+          const currentCache = await loadBillMonthCache(account, monthToFetch, currentBookId);
           await saveBillMonthCache(
             account,
             monthToFetch,
             currentCache?.list || [],
             currentCache?.summary || { totalExpense: 0, totalIncome: 0 },
+            currentBookId,
             res.data
           );
         }
@@ -154,13 +157,16 @@ const Statistics = () => {
         setLoading(false);
       }
     }
-  }, []);
+  }, [currentBookId]);
 
   useEffect(() => {
+    // 切换账本后清空旧账本数据，避免闪烁旧账本统计/预算
+    setData(null);
+    setBudgetProgress(null);
     fetchData(currentMonth);
     loadStreak();
     loadBudgetProgress(currentMonth);
-  }, [currentMonth, fetchData, loadStreak, loadBudgetProgress]);
+  }, [currentMonth, currentBookId, fetchData, loadStreak, loadBudgetProgress]);
 
   const handleRefresh = React.useCallback(() => {
     fetchData(currentMonth, true);
@@ -171,6 +177,7 @@ const Statistics = () => {
   const renderHeader = () => {
     return (
       <View style={styles.header}>
+        <Text style={styles.bookName}>账本：{currentBookName}</Text>
         <Text style={styles.headerTitle}>共支出</Text>
         <Text style={styles.totalExpense}>
           ¥{data?.total_expense || '0.00'}
@@ -198,6 +205,7 @@ const Statistics = () => {
       <MonthSelector 
         currentMonth={currentMonth} 
         onCurrentMonthChange={setCurrentMonth} 
+        bookId={currentBookId}
       />
 
       {dataState === 'offline-cached' && (
@@ -281,6 +289,11 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.1,
     shadowRadius: 8,
     elevation: 5,
+  },
+  bookName: {
+    fontSize: theme.typography.size.xs,
+    color: theme.colors.text.placeholder,
+    marginBottom: 4,
   },
   headerTitle: {
     fontSize: theme.typography.size.md,

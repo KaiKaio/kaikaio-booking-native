@@ -51,6 +51,7 @@ export const transformDailyBills = (
         payType: bill.pay_type,
         date: bill.date,
         rawAmount: amount,
+        ...(bill.book_id !== undefined ? { bookId: bill.book_id } : {}),
       };
     });
 
@@ -150,13 +151,15 @@ export const buildSubItemFromServer = (
     payType,
     rawAmount: amountAbs,
     localId: bill.client_local_id || undefined, // 关键：从服务端保留 localId，防止被替换后丢失高亮匹配
+    ...(bill.book_id !== undefined ? { bookId: bill.book_id } : {}),
   };
 };
 
 export const optimisticAddBill = (
   billData: BillData,
   categories: Category[],
-  _getCategoryIcon: (name: string) => string
+  _getCategoryIcon: (name: string) => string,
+  bookId?: number
 ): SubItem => {
   const localId = generateLocalId();
   const isExpense = billData.type === '1';
@@ -174,6 +177,7 @@ export const optimisticAddBill = (
     rawAmount: billData.amount,
     syncStatus: 'syncing',
     localId,
+    ...(bookId !== undefined ? { bookId } : {}),
     retryParams: {
       amount: billData.amount.toFixed(2),
       type_id: billData.category,
@@ -182,6 +186,7 @@ export const optimisticAddBill = (
       pay_type: billData.type,
       remark: billData.remark || '',
       client_local_id: localId,
+      ...(bookId !== undefined ? { book_id: bookId } : {}),
     }
   };
 };

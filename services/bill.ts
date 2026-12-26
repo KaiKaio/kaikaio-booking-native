@@ -11,6 +11,7 @@ import {
   StatisticsResponseData,
   MonthListResponse,
   DailyBill,
+  BillDetail,
 } from '../types/bill';
 import { getBillMonthCacheKeyForAccount } from '@/utils/storage';
 import { mergeDailyBillPages } from '../utils/billPaging';
@@ -29,6 +30,7 @@ export const getBillList = async (params: BillParams, signal?: AbortSignal): Pro
     ...(params.type_id ? { type_id: params.type_id.toString() } : {}),
     ...(params.page ? { page: params.page.toString() } : {}),
     ...(params.page_size ? { page_size: params.page_size.toString() } : {}),
+    book_id: (params.book_id ?? 0).toString(),
   }).toString();
 
   return request(`/api/bill/list?${queryString}`, {
@@ -47,7 +49,7 @@ export const getBillList = async (params: BillParams, signal?: AbortSignal): Pro
  * - 循环上限 BILL_MAX_PAGES，超过即停（截断优于死循环）。
  */
 export const fetchMonthBillsPaged = async (
-  params: { start: string; end: string; orderBy?: string; type_id?: number },
+  params: { start: string; end: string; orderBy?: string; type_id?: number; book_id?: number },
   signal?: AbortSignal
 ): Promise<{ list: DailyBill[]; totalExpense: number; totalIncome: number; totalPage: number }> => {
   const fetchPage = async (page: number): Promise<BillListResponse> => {
@@ -58,6 +60,7 @@ export const fetchMonthBillsPaged = async (
       ...(params.type_id ? { type_id: params.type_id.toString() } : {}),
       page: page.toString(),
       page_size: BILL_PAGE_SIZE.toString(),
+      book_id: (params.book_id ?? 0).toString(),
     }).toString();
     return request(`/api/bill/list?${queryString}`, {
       method: 'GET',
@@ -113,6 +116,7 @@ export const saveBillMonthCache = async (
   month: string,
   list: DailyBill[],
   summary: { totalExpense: number; totalIncome: number },
+  bookId: number = 0,
   statistics?: StatisticsResponseData
 ) => {
   if (!account) return;
@@ -126,18 +130,19 @@ export const saveBillMonthCache = async (
   };
 
   await AsyncStorage.setItem(
-    getBillMonthCacheKeyForAccount(account, month),
+    getBillMonthCacheKeyForAccount(account, month, bookId),
     JSON.stringify(cacheData)
   );
 };
 
 export const loadBillMonthCache = async (
   account: string,
-  month: string
+  month: string,
+  bookId: number = 0
 ): Promise<BillMonthCacheData | null> => {
   if (!account) return null;
 
-  const raw = await AsyncStorage.getItem(getBillMonthCacheKeyForAccount(account, month));
+  const raw = await AsyncStorage.getItem(getBillMonthCacheKeyForAccount(account, month, bookId));
   if (!raw) return null;
 
   try {
@@ -175,17 +180,29 @@ export const updateBill = async (params: AddBillParams & { id: number }): Promis
   });
 };
 
-export const getBillStatistics = async (start: string, end: string): Promise<StatisticsResponse> => {
-  const queryString = new URLSearchParams({ start, end }).toString();
+export const getBillStatistics = async (
+  start: string,
+  end: string,
+  bookId: number = 0
+): Promise<StatisticsResponse> => {
+  const queryString = new URLSearchParams({
+    start,
+    end,
+    book_id: bookId.toString(),
+  }).toString();
   return request(`/api/bill/data?${queryString}`, {
     method: 'GET',
   });
 };
 
 // 查询某类型账单最早日期
-export const getEarliestItemDate = async (type_id?: number): Promise<EarliestItemDateResponse> => {
+export const getEarliestItemDate = async (
+  type_id?: number,
+  bookId: number = 0
+): Promise<EarliestItemDateResponse> => {
   const queryString = new URLSearchParams({
     ...(type_id ? { type_id: type_id?.toString() } : {}),
+    book_id: bookId.toString(),
   }).toString();
 
   return request(`/api/bill/getEarliestItemDate?${queryString}`, {
@@ -194,12 +211,27 @@ export const getEarliestItemDate = async (type_id?: number): Promise<EarliestIte
 };
 
 // 按某类型（或所有类型）查询月份列表
-export const getMonthList = async (type_id?: number): Promise<MonthListResponse> => {
+export const getMonthList = async (
+  type_id?: number,
+  bookId: number = 0
+): Promise<MonthListResponse> => {
   const queryString = new URLSearchParams({
     ...(type_id ? { type_id: type_id?.toString() } : {}),
+    book_id: bookId.toString(),
   }).toString();
 
   return request(`/api/bill/getMonthList?${queryString}`, {
     method: 'GET'
+  });
+};
+
+// 单条账单移动到指定账本
+export const moveBillToBook = async (
+  id: number,
+  bookId: number
+): Promise<{ code: number; msg?: string; data: BillDetail | null }> => {
+  return request('/api/bill/moveBook', {
+    method: 'POST',
+    body: JSON.stringify({ id, book_id: bookId }),
   });
 };

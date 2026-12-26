@@ -40,6 +40,7 @@ import {
   saveBudgetListCache,
 } from '../services/budgets';
 import { useCategory } from '../context/CategoryContext';
+import { useBook } from '../context/BookContext';
 
 // 可选的提醒时点（小时）
 const REMINDER_HOURS = [18, 19, 20, 21, 22, 23];
@@ -47,6 +48,7 @@ const REMINDER_HOURS = [18, 19, 20, 21, 22, 23];
 const Personalization = () => {
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const { categories } = useCategory();
+  const { currentBookId, currentBookName } = useBook();
   const [keepLastDate, setKeepLastDateState] = useState(true);
   const [reminder, setReminder] = useState<ReminderSettings | null>(null);
   // P3：习惯激励开关
@@ -83,18 +85,18 @@ const Personalization = () => {
         setNotificationListenerGranted(await isNotificationListenerGranted());
       }
 
-      // 预算配置（接口失败时不影响其他设置展示）
-      const list = await fetchBudgetList();
+      // 预算配置（按当前账本读取，接口失败时不影响其他设置展示）
+      const list = await fetchBudgetList(currentBookId);
       setBudgetList(list);
       if (list) {
         const currentAccount = await getActiveAccount();
         if (currentAccount) {
-          await saveBudgetListCache(currentAccount, list);
+          await saveBudgetListCache(currentAccount, list, currentBookId);
         }
       }
     };
     loadSettings();
-  }, []);
+  }, [currentBookId]);
 
   const handleToggleKeepLastDate = async (value: boolean) => {
     setKeepLastDateState(value);
@@ -201,6 +203,7 @@ const Personalization = () => {
       scope: budgetScope,
       categoryId: budgetScope === 'category' ? budgetCategoryId : undefined,
       amount,
+      bookId: currentBookId,
     });
     setBudgetSaving(false);
     if (!ok) {
@@ -208,13 +211,13 @@ const Personalization = () => {
       return;
     }
     setBudgetModalVisible(false);
-    const list = await fetchBudgetList();
+    const list = await fetchBudgetList(currentBookId);
     setBudgetList(list);
     if (list) {
       const account = await getActiveAccount();
-      if (account) await saveBudgetListCache(account, list);
+      if (account) await saveBudgetListCache(account, list, currentBookId);
     }
-  }, [budgetAmountInput, budgetCategoryId, budgetScope]);
+  }, [budgetAmountInput, budgetCategoryId, budgetScope, currentBookId]);
 
   // P3：删除预算
   const handleDeleteBudget = useCallback(async () => {
@@ -222,6 +225,7 @@ const Personalization = () => {
     const ok = await deleteBudget({
       scope: budgetScope,
       categoryId: budgetScope === 'category' ? budgetCategoryId : undefined,
+      bookId: currentBookId,
     });
     setBudgetSaving(false);
     if (!ok) {
@@ -229,13 +233,13 @@ const Personalization = () => {
       return;
     }
     setBudgetModalVisible(false);
-    const list = await fetchBudgetList();
+    const list = await fetchBudgetList(currentBookId);
     setBudgetList(list);
     if (list) {
       const account = await getActiveAccount();
-      if (account) await saveBudgetListCache(account, list);
+      if (account) await saveBudgetListCache(account, list, currentBookId);
     }
-  }, [budgetCategoryId, budgetScope]);
+  }, [budgetCategoryId, budgetScope, currentBookId]);
 
   // 预算弹窗可选分类：仅支出类
   const expenseCategories = categories.filter(cat => cat.type === '1');
@@ -404,8 +408,9 @@ const Personalization = () => {
           </View>
         )}
 
-        {/* P3：预算辅助（配置随账号云端同步） */}
+        {/* P3：预算辅助（配置随账号云端同步，按当前账本独立） */}
         <View style={styles.card}>
+          <Text style={styles.budgetBookHint}>当前账本：{currentBookName}（预算按账本独立设置）</Text>
           <View style={styles.settingItem}>
             <View style={styles.settingInfo}>
               <Text style={styles.settingTitle}>月度总预算</Text>
@@ -556,6 +561,12 @@ const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
     backgroundColor: theme.colors.background.default,
+  },
+  budgetBookHint: {
+    fontSize: 12,
+    color: theme.colors.text.placeholder,
+    paddingHorizontal: 16,
+    paddingTop: 12,
   },
   header: {
     flexDirection: 'row',

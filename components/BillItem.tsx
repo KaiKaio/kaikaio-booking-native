@@ -40,6 +40,7 @@ export interface BillItemProps {
   // 服务端已有账单删除回调：由父组件写入离线 delete op 并驱动列表更新
   onDeleteServer?: (serverId: number) => Promise<void> | void;
   onEdit?: (id: number) => void;
+  onMoveToBook?: (id: number) => void;
   isLast?: boolean;
   // 同步状态相关
   syncStatus?: 'syncing' | 'synced' | 'failed';
@@ -48,7 +49,7 @@ export interface BillItemProps {
   isHighlighted?: boolean;
 }
 
-const BillItem: React.FC<BillItemProps> = ({ id, type, typeId, icon, remark, amount, payType, onDeleteSuccess, onDelete, onDeleteServer, onEdit, isLast, syncStatus, localId, onRetry, isHighlighted }) => {
+const BillItem: React.FC<BillItemProps> = ({ id, type, typeId, icon, remark, amount, payType, onDeleteSuccess, onDelete, onDeleteServer, onEdit, onMoveToBook, isLast, syncStatus, localId, onRetry, isHighlighted }) => {
   const [deleting, setDeleting] = useState(false);
   const swipeableRef = useRef<SwipeableMethods>(null);
   // 高亮闪烁进度（0=正常背景，1=高亮背景），由 reanimated 在 UI 线程驱动
@@ -186,9 +187,23 @@ const BillItem: React.FC<BillItemProps> = ({ id, type, typeId, icon, remark, amo
     return null;
   };
 
+  const handleMoveToBook = () => {
+    if (!onMoveToBook) return;
+    swipeableRef.current?.close();
+    onMoveToBook(id);
+  };
+
   const renderRightActions = () => {
     return (
       <View style={styles.rightActions}>
+        {onMoveToBook && id > 0 && (
+          <TouchableOpacity
+            style={styles.moveButton}
+            onPress={handleMoveToBook}
+          >
+            <Text style={styles.moveText}>移账</Text>
+          </TouchableOpacity>
+        )}
         <TouchableOpacity
           style={styles.editButton}
           onPress={handleEdit}
@@ -285,6 +300,18 @@ const styles = StyleSheet.create({
   rightActions: {
     flexDirection: 'row',
     height: '100%'
+  },
+  moveButton: {
+    backgroundColor: theme.colors.status.warning,
+    justifyContent: 'center',
+    alignItems: 'center',
+    width: 80,
+    height: '100%'
+  },
+  moveText: {
+    color: theme.colors.text.inverse,
+    fontWeight: 'bold',
+    fontSize: 14
   },
   editButton: {
     backgroundColor: theme.colors.status.info,

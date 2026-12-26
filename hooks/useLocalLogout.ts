@@ -4,6 +4,7 @@ import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { RootStackParamList } from '../types/navigation';
 import { useUser } from '../context/UserContext';
 import { useCategory } from '../context/CategoryContext';
+import { useBook } from '../context/BookContext';
 import { clearLocalSessionData } from '../utils/session';
 
 /**
@@ -14,6 +15,7 @@ export function useLocalLogout() {
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const { resetUserInfo } = useUser();
   const { resetCategories } = useCategory();
+  const { resetBooks } = useBook();
 
   return useCallback(async () => {
     try {
@@ -23,9 +25,10 @@ export function useLocalLogout() {
     }
     resetUserInfo();
     resetCategories();
+    resetBooks();
     navigation.reset({
       index: 0,
       routes: [{ name: 'Login' }],
     });
-  }, [navigation, resetUserInfo, resetCategories]);
+  }, [navigation, resetUserInfo, resetCategories, resetBooks]);
 }

@@ -21,6 +21,7 @@ export interface OfflineOpLogPayload {
   remark?: string;
   client_local_id?: string;
   billId?: number; // update/delete 目标 server id
+  book_id?: number;
 }
 
 export interface OfflineOp {
