@@ -53,8 +53,10 @@ export async function checkIn(dates: string[]): Promise<StreakData | null> {
     const res: HabitResponse = await request('/api/habit/checkIn', {
       method: 'POST',
       body: JSON.stringify({ dates, timezone: getTimeZone() }),
+      raw: true,
     });
-    return res.code === 200 && res.data ? res.data : null;
+    if (res?.code !== 200) return null;
+    return res.data ?? null;
   } catch (error) {
     console.error('checkIn failed', error);
     return null;
@@ -69,8 +71,10 @@ export async function fetchStreak(): Promise<StreakData | null> {
     const query = new URLSearchParams({ timezone: getTimeZone() }).toString();
     const res: HabitResponse = await request(`/api/habit/streak?${query}`, {
       method: 'GET',
+      raw: true,
     });
-    return res.code === 200 && res.data ? res.data : null;
+    if (res?.code !== 200) return null;
+    return res.data ?? null;
   } catch (error) {
     console.error('fetchStreak failed', error);
     return null;

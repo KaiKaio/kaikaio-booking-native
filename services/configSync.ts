@@ -58,8 +58,10 @@ export async function pullConfigs(since?: number): Promise<PullResponseData | nu
       method: 'POST',
       body: JSON.stringify({ ...(since ? { since } : {}) }),
       timeout: 10000,
+      raw: true,
     });
-    return res.code === 200 && res.data ? res.data : null;
+    if (res?.code !== 200) return null;
+    return res.data ?? null;
   } catch (error) {
     console.error('pullConfigs failed', error);
     return null;
@@ -73,8 +75,10 @@ export async function pushConfigs(items: SyncItem[]): Promise<PushResponseData |
       method: 'POST',
       body: JSON.stringify({ items }),
       timeout: 10000,
+      raw: true,
     });
-    return res.code === 200 && res.data ? res.data : null;
+    if (res?.code !== 200) return null;
+    return res.data ?? null;
   } catch (error) {
     console.error('pushConfigs failed', error);
     return null;

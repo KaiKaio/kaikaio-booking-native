@@ -49,6 +49,22 @@ export function resolveRequestUrl(url: string): string {
   return getApiUrl(url);
 }
 
+export class ApiBusinessError extends Error {
+  code: number;
+  constructor(code: number, message: string) {
+    super(message);
+    this.name = 'ApiBusinessError';
+    this.code = code;
+  }
+}
+
+function assertBusinessCode(data: any, raw?: boolean): void {
+  if (raw === true) return;
+  if (data && typeof data === 'object' && typeof data.code === 'number' && data.code !== 200) {
+    throw new ApiBusinessError(data.code, data.msg || '请求失败');
+  }
+}
+
 const REFRESH_TIMEOUT = 10000;
 
 let isRefreshing = false;
@@ -219,6 +235,7 @@ export default async function request(url: string, options: any = {}) {
               }
             } else {
               const data = await retryResponse.json();
+              assertBusinessCode(data, options.raw);
               console.log('Request Success (Retry):', url, retryResponse.status);
               return data;
             }
@@ -286,9 +303,14 @@ export default async function request(url: string, options: any = {}) {
       throw new Error(msg);
     }
     const data = await response.json();
+    assertBusinessCode(data, options.raw);
     console.log('Request Success:', url);
     return data;
   } catch (err: any) {
+    if (err instanceof ApiBusinessError) {
+      throw err;
+    }
+
     console.error(err, 'Rquest Error')
 
     if (err?.message === 'NETWORK_UNAVAILABLE' || err?.message === 'REQUEST_TIMEOUT') {

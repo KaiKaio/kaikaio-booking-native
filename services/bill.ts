@@ -50,10 +50,23 @@ export const fetchMonthBillsPaged = async (
   params: { start: string; end: string; orderBy?: string; type_id?: number },
   signal?: AbortSignal
 ): Promise<{ list: DailyBill[]; totalExpense: number; totalIncome: number; totalPage: number }> => {
-  const firstRes = await getBillList(
-    { ...params, page: 1, page_size: BILL_PAGE_SIZE },
-    signal
-  );
+  const fetchPage = async (page: number): Promise<BillListResponse> => {
+    const queryString = new URLSearchParams({
+      start: params.start,
+      end: params.end,
+      ...(params.orderBy ? { orderBy: params.orderBy } : {}),
+      ...(params.type_id ? { type_id: params.type_id.toString() } : {}),
+      page: page.toString(),
+      page_size: BILL_PAGE_SIZE.toString(),
+    }).toString();
+    return request(`/api/bill/list?${queryString}`, {
+      method: 'GET',
+      raw: true,
+      ...(signal ? { signal } : {}),
+    }) as Promise<BillListResponse>;
+  };
+
+  const firstRes = await fetchPage(1);
   if (firstRes.code !== 200) {
     throw new Error(firstRes.msg || 'Failed to fetch bill list');
   }
@@ -68,10 +81,7 @@ export const fetchMonthBillsPaged = async (
     if (signal?.aborted) {
       throw new Error('REQUEST_ABORTED');
     }
-    const res = await getBillList(
-      { ...params, page, page_size: BILL_PAGE_SIZE },
-      signal
-    );
+    const res = await fetchPage(page);
     if (res.code !== 200) {
       throw new Error(res.msg || `Failed to fetch bill list page ${page}`);
     }

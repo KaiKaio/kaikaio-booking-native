@@ -9,12 +9,6 @@ export async function createCategory(data: Omit<Category, 'id' | 'user_id'>): Pr
     body: JSON.stringify(data),
   });
   return res.data;
-  
-  // // 模拟返回
-  // return {
-  //   id: `temp_${Date.now()}`,
-  //   ...data,
-  // };
 }
 
 // 更新分类
@@ -24,14 +18,6 @@ export async function updateCategory(data: Partial<Category> & Pick<Category, 'i
     body: JSON.stringify(data),
   });
   return res.data;
-  
-  // // 模拟返回
-  // return {
-  //   id,
-  //   name: data.name || '',
-  //   icon: data.icon || '💰',
-  //   type: data.type || 1,
-  // };
 }
 
 // 删除分类

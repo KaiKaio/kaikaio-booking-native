@@ -59,8 +59,10 @@ export async function fetchBudgetList(): Promise<BudgetListData | null> {
   try {
     const res: BudgetResponse<BudgetListData> = await request('/api/budget/list', {
       method: 'GET',
+      raw: true,
     });
-    return res.code === 200 && res.data ? res.data : null;
+    if (res?.code !== 200) return null;
+    return res.data ?? null;
   } catch (error) {
     console.error('fetchBudgetList failed', error);
     return null;
@@ -76,8 +78,9 @@ export async function saveBudget(params: {
     const res: BudgetResponse<unknown> = await request('/api/budget/save', {
       method: 'POST',
       body: JSON.stringify(params),
+      raw: true,
     });
-    return res.code === 200;
+    return res?.code === 200;
   } catch (error) {
     console.error('saveBudget failed', error);
     return false;
@@ -92,8 +95,9 @@ export async function deleteBudget(params: {
     const res: BudgetResponse<unknown> = await request('/api/budget/delete', {
       method: 'POST',
       body: JSON.stringify(params),
+      raw: true,
     });
-    return res.code === 200;
+    return res?.code === 200;
   } catch (error) {
     console.error('deleteBudget failed', error);
     return false;
@@ -108,9 +112,10 @@ export async function fetchBudgetProgress(month: string): Promise<BudgetProgress
     }).toString();
     const res: BudgetResponse<BudgetProgressData> = await request(
       `/api/budget/progress?${query}`,
-      { method: 'GET' }
+      { method: 'GET', raw: true }
     );
-    return res.code === 200 && res.data ? res.data : null;
+    if (res?.code !== 200) return null;
+    return res.data ?? null;
   } catch (error) {
     console.error('fetchBudgetProgress failed', error);
     return null;
