@@ -10,6 +10,7 @@ import MonthSelector from '@/components/MonthSelector';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { theme } from '@/theme';
 import { getBillList, deleteBill, updateBill } from '../services/bill';
+import { useBook } from '../context/BookContext';
 import { DailyBill, BillDetail } from '../types/bill';
 import BillGroupItem, { DailyBillGroup, SubItem } from '@/components/BillGroupItem';
 import BillForm, { BillFormRef } from '@/components/BillForm';
@@ -27,6 +28,7 @@ const CategoryDetails: React.FC<CategoryDetailsProps> = ({ navigation, route }) 
   const { type_id, type_name } = route.params;
   const insets = useSafeAreaInsets();
   const { getCategoryItem, getCategoryIcon, categories } = useCategory();
+  const { currentBookId } = useBook();
 
   const [currentMonth, setCurrentMonth] = useState(() => {
     const now = new Date();
@@ -108,6 +110,7 @@ const CategoryDetails: React.FC<CategoryDetailsProps> = ({ navigation, route }) 
         page_size: 1000,
         orderBy: 'DESC',
         type_id,
+        book_id: currentBookId,
       });
 
       if (res.code === 200) {
@@ -123,7 +126,7 @@ const CategoryDetails: React.FC<CategoryDetailsProps> = ({ navigation, route }) 
     } finally {
       setRefreshing(false);
     }
-  }, [currentMonth, type_id, transformDailyBills]);
+  }, [currentMonth, type_id, transformDailyBills, currentBookId]);
 
   useEffect(() => {
     fetchBills();
@@ -273,6 +276,7 @@ const CategoryDetails: React.FC<CategoryDetailsProps> = ({ navigation, route }) 
           type_id={type_id}
           currentMonth={currentMonth}
           onCurrentMonthChange={setCurrentMonth}
+          bookId={currentBookId}
         />
 
         {/* 统计信息 */}

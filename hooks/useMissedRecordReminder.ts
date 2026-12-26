@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { AppState } from 'react-native';
 import { getActiveAccount, getUserPendingBills } from '../utils/storage';
 import { loadBillMonthCache } from '../services/bill';
+import { loadCurrentBookId } from '../services/books';
 import { loadReminderSettings } from '../services/reminderSettings';
 import {
   hasMissedHintShownToday,
@@ -21,7 +22,8 @@ export async function hasRecordToday(account: string): Promise<boolean> {
   const month = today.slice(0, 7);
 
   try {
-    const cached = await loadBillMonthCache(account, month);
+    const bookId = await loadCurrentBookId(account);
+    const cached = await loadBillMonthCache(account, month, bookId);
     if (cached) {
       const daily = cached.list.find(d => d.date === today);
       if (daily && daily.bills.length > 0) return true;

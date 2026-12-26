@@ -1,6 +1,7 @@
 import React from 'react';
 import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
 import Animated, { LinearTransition } from 'react-native-reanimated';
+import Icon from 'react-native-vector-icons/MaterialIcons';
 import AnimatedNumber from './AnimatedNumber';
 import { theme } from '../theme';
 
@@ -13,6 +14,8 @@ type BillListHeaderProps = {
   onOpenTypePicker: () => void;
   onOpenDatePicker: () => void;
   insetsTop: number;
+  bookName: string;
+  onOpenBooks: () => void;
 };
 
 const BillListHeader: React.FC<BillListHeaderProps> = ({
@@ -24,6 +27,8 @@ const BillListHeader: React.FC<BillListHeaderProps> = ({
   onOpenTypePicker,
   onOpenDatePicker,
   insetsTop,
+  bookName,
+  onOpenBooks,
 }) => {
   return (
     <Animated.View style={[styles.header, { paddingTop: insetsTop + 12 }]} layout={LinearTransition.springify().damping(26).stiffness(260)}>
@@ -32,6 +37,15 @@ const BillListHeader: React.FC<BillListHeaderProps> = ({
         <AnimatedNumber style={styles.headerValue} value={summary.totalExpense} />
         <Text style={styles.headerLabel}>总收入：</Text>
         <AnimatedNumber style={styles.headerValue} value={summary.totalIncome} />
+      </View>
+      <View style={styles.headerBookRow}>
+        <TouchableOpacity style={styles.bookBtn} onPress={onOpenBooks}>
+          <Icon name="menu-book" size={16} color={theme.colors.text.inverse} />
+          <Text style={[styles.headerBtnText, styles.bookBtnText]} numberOfLines={1}>
+            {bookName}
+          </Text>
+          <Icon name="expand-more" size={16} color={theme.colors.text.inverse} />
+        </TouchableOpacity>
       </View>
       <View style={styles.headerActions}>
         <TouchableOpacity
@@ -68,6 +82,21 @@ const styles = StyleSheet.create({
   headerLabel: { color: theme.colors.text.inverse, fontSize: theme.typography.size.md },
   headerValue: { color: theme.colors.text.inverse, fontSize: theme.typography.size.xl, fontWeight: 'bold', marginRight: 24 },
 
+  headerBookRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginBottom: 8,
+  },
+  bookBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: 'rgba(255, 255, 255, 0.2)',
+    borderRadius: 12,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    maxWidth: '70%',
+  },
+  bookBtnText: { marginHorizontal: 4 },
   headerActions: { flexDirection: 'row', justifyContent: 'flex-end' },
   headerBtn: {
     backgroundColor: theme.colors.btn,

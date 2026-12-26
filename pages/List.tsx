@@ -16,7 +16,11 @@ import {
   type BillRowActions,
   type SubItem,
 } from '../components/BillGroupItem';
-import { addBill } from '../services/bill';
+import { addBill, moveBillToBook } from '../services/bill';
+import type { Book } from '../services/books';
+import { useBook } from '../context/BookContext';
+import { navigate } from '../utils/navigationRef';
+import MoveBookModal from '../components/MoveBookModal';
 import CategoryIcon from '@/components/CategoryIcon';
 import { useCategory } from '../context/CategoryContext';
 import { theme } from '@/theme';
@@ -81,6 +85,11 @@ const List = () => {
   const flatListRef = useRef<FlatList>(null);
   const billFormRef = useRef<BillFormRef>(null);
   const [editingId, setEditingId] = useState<number | null>(null);
+  // 多账本（issue #28）：当前选中账本
+  const { currentBookId, currentBookName, books, isReady: booksReady } = useBook();
+  // 账单「移动到指定账本」弹窗状态
+  const [moveTargetBillId, setMoveTargetBillId] = useState<number | null>(null);
+  const [movingBook, setMovingBook] = useState(false);
 
   // ===== 快捷模板（一键记账） =====
   const { templates, reloadTemplates, saveBillAsTemplate } = useBillTemplates(categories, showToast);
@@ -108,7 +117,7 @@ const List = () => {
     removeDataItems,
     upsertLocalDataItem,
     updateLocalBillStatus,
-  } = useBillListData(getCategoryIcon);
+  } = useBillListData(getCategoryIcon, currentBookId, booksReady);
 
   const [showTypePicker, setShowTypePicker] = useState(false);
 
@@ -320,7 +329,8 @@ const List = () => {
       type_name: billData.categoryName,
       date: timestamp,
       pay_type: billData.type,
-      remark: billData.remark || ''
+      remark: billData.remark || '',
+      book_id: currentBookId,
     };
 
     if (editingId) {
@@ -372,9 +382,18 @@ const List = () => {
         if (!account) {
           throw new Error('未登录');
         }
+        // 编辑不改变账单所属账本（跨账本移动走 moveBook 接口）
+        const updateParams = {
+          amount: params.amount,
+          type_id: params.type_id,
+          type_name: params.type_name,
+          date: params.date,
+          pay_type: params.pay_type,
+          remark: params.remark,
+        };
         await enqueueUpdateOp(account, {
           entityId: String(editingId),
-          payload: { ...params, billId: editingId },
+          payload: { ...updateParams, billId: editingId },
         });
         const syncInfo = await performSyncOfflineOps(account);
         const synced = !!syncInfo && syncInfo.result.syncedUpdate.includes(editingId);
@@ -414,7 +433,7 @@ const List = () => {
       typeId: billData.category,
       payType: billData.type,
     });
-    const localBill = optimisticAddBill(billData, categories, getCategoryIcon);
+    const localBill = optimisticAddBill(billData, categories, getCategoryIcon, currentBookId);
     const shouldShowInCurrentFilter = !selectedTypeId || selectedTypeId === localBill.typeId;
 
     const billDateStr = formatBillDate(billData.date);
@@ -503,7 +522,7 @@ const List = () => {
           }
 
           // P3：记账成功后打卡（streak/里程碑）+ 预算超支轻提醒，不阻塞主流程
-          runPostBillEffects(billData, showToast);
+          runPostBillEffects({ ...billData, bookId: currentBookId }, showToast);
 
           if (res.data) {
             const matchedLocalId = res.data.client_local_id || localBill.localId;
@@ -582,12 +601,30 @@ const List = () => {
     await fetchBills();
   }, [fetchBills, performSyncOfflineOps]);
 
+  // 账单移动到指定账本（moveBook）
+  const handleMoveBookSelect = useCallback(async (book: Book) => {
+    const billId = moveTargetBillId;
+    if (billId == null || movingBook) return;
+    setMovingBook(true);
+    try {
+      await moveBillToBook(billId, book.id);
+      removeDataItems(item => item.id === billId);
+      setMoveTargetBillId(null);
+      showToast(`已移动到「${book.name}」`);
+    } catch (error: any) {
+      showToast(error?.message || '移动失败，请重试');
+    } finally {
+      setMovingBook(false);
+    }
+  }, [moveTargetBillId, movingBook, removeDataItems]);
+
   const rowActions = useMemo<BillRowActions>(() => ({
     onDeleteSuccess: onRefresh,
     onDelete: handleDeleteOptimisticBill,
     onDeleteServer: handleDeleteServer,
     onEdit: handleEdit,
     onRetry: handleRetrySync,
+    onMoveToBook: (id: number) => setMoveTargetBillId(id),
   }), [onRefresh, handleDeleteOptimisticBill, handleDeleteServer, handleEdit, handleRetrySync]);
 
   const renderRow = useCallback(({ item }: { item: BillRow }) => (
@@ -621,6 +658,8 @@ const List = () => {
         onOpenTypePicker={() => setShowTypePicker(true)}
         onOpenDatePicker={() => setShowPicker(true)}
         insetsTop={insets.top}
+        bookName={currentBookName}
+        onOpenBooks={() => navigate('Books')}
       />
       {/* 快捷模板：一键记账入口（长按删除） */}
       {templates.length > 0 && (
@@ -682,6 +721,18 @@ const List = () => {
         onClose={() => setShowTypePicker(false)}
         onSelect={setSelectedTypeId}
         footerHeight={insets.bottom > 0 ? insets.bottom : 16}
+      />
+
+      <MoveBookModal
+        visible={moveTargetBillId != null}
+        title="移动到账本"
+        books={books}
+        currentBookId={currentBookId}
+        busy={movingBook}
+        onSelect={handleMoveBookSelect}
+        onClose={() => {
+          if (!movingBook) setMoveTargetBillId(null);
+        }}
       />
 
       <View style={[styles.fabContainer, { bottom: 40 + insets.bottom }]}>

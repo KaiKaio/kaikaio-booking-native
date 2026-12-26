@@ -65,6 +65,7 @@ export const usePendingBillQueue = ({
       categoryName: retryParams.type_name,
       date: dateStr,
       type: String(retryParams.pay_type) === '2' ? '2' : '1',
+      bookId: retryParams.book_id ?? 0,
     };
     runPostBillEffects(info, showToast);
   }, [showToast]);

@@ -29,8 +29,15 @@ export const getOfflineOpsKey = (account: string) => `${OFFLINE_OPS_USER_PREFIX}
 
 export const getBillMonthCacheKey = (month: string) => `${BILL_MONTH_CACHE_PREFIX}${month}`;
 
-export const getBillMonthCacheKeyForAccount = (account: string, month: string) =>
-  `${BILL_MONTH_CACHE_PREFIX}${account}:${month}`;
+// bookId=0 保持原 key 格式，兼容默认账本历史缓存；非默认账本按 bookId 隔离
+export const getBillMonthCacheKeyForAccount = (
+  account: string,
+  month: string,
+  bookId: number = 0
+) =>
+  bookId > 0
+    ? `${BILL_MONTH_CACHE_PREFIX}${account}:${bookId}:${month}`
+    : `${BILL_MONTH_CACHE_PREFIX}${account}:${month}`;
 
 /**
  * 清除所有用户的月度账单缓存（包含遗留全局 key 与新账号 key）
@@ -147,7 +154,8 @@ export async function clearUserLocalData() {
       key.startsWith('config_sync_tombstones_user:') ||
       key.startsWith('config_sync_dirty_user:') ||
       key.startsWith('config_sync_dirty_ver_user:') ||
-      key.startsWith('offline_ops_user:')
+      key.startsWith('offline_ops_user:') ||
+      key.startsWith('current_book_user:')
   );
 
   const fixedKeys = [

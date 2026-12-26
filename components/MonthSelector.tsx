@@ -7,12 +7,14 @@ interface MonthSelectorProps {
   currentMonth: string;
   onCurrentMonthChange: (month: string) => void;
   type_id?: number;
+  bookId?: number;
 }
 
 const MonthSelector: React.FC<MonthSelectorProps> = ({
   currentMonth,
   onCurrentMonthChange,
   type_id,
+  bookId = 0,
 }) => {
   const [months, setMonths] = useState<string[]>([]);
   const scrollViewRef = useRef<ScrollView>(null);
@@ -20,7 +22,7 @@ const MonthSelector: React.FC<MonthSelectorProps> = ({
   useEffect(() => {
     const handleFetchMonthList = async () => {
       try {
-        const res = await getMonthList(type_id);
+        const res = await getMonthList(type_id, bookId);
 
         if (res.code !== 200 || !res?.data) {
           throw new Error(`Failed to fetch month list: ${res.msg}`);
@@ -40,7 +42,7 @@ const MonthSelector: React.FC<MonthSelectorProps> = ({
     };
 
     handleFetchMonthList();
-  }, [type_id]);
+  }, [type_id, bookId]);
 
   return (
     <View style={styles.monthSelectorContainer}>

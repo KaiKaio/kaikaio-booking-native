@@ -55,9 +55,11 @@ export const BUDGET_WARN_RATIO = 0.8;
 
 // ===== 接口 =====
 
-export async function fetchBudgetList(): Promise<BudgetListData | null> {
+// book_id 缺省 0 = 默认账本；所有预算接口按账本隔离
+export async function fetchBudgetList(bookId: number = 0): Promise<BudgetListData | null> {
   try {
-    const res: BudgetResponse<BudgetListData> = await request('/api/budget/list', {
+    const query = new URLSearchParams({ book_id: bookId.toString() }).toString();
+    const res: BudgetResponse<BudgetListData> = await request(`/api/budget/list?${query}`, {
       method: 'GET',
       raw: true,
     });
@@ -73,11 +75,13 @@ export async function saveBudget(params: {
   scope: BudgetScope;
   categoryId?: number;
   amount: number;
+  bookId?: number;
 }): Promise<boolean> {
   try {
+    const { bookId, ...rest } = params;
     const res: BudgetResponse<unknown> = await request('/api/budget/save', {
       method: 'POST',
-      body: JSON.stringify(params),
+      body: JSON.stringify({ ...rest, book_id: bookId ?? 0 }),
       raw: true,
     });
     return res?.code === 200;
@@ -90,11 +94,13 @@ export async function saveBudget(params: {
 export async function deleteBudget(params: {
   scope: BudgetScope;
   categoryId?: number;
+  bookId?: number;
 }): Promise<boolean> {
   try {
+    const { bookId, ...rest } = params;
     const res: BudgetResponse<unknown> = await request('/api/budget/delete', {
       method: 'POST',
-      body: JSON.stringify(params),
+      body: JSON.stringify({ ...rest, book_id: bookId ?? 0 }),
       raw: true,
     });
     return res?.code === 200;
@@ -104,11 +110,15 @@ export async function deleteBudget(params: {
   }
 }
 
-export async function fetchBudgetProgress(month: string): Promise<BudgetProgressData | null> {
+export async function fetchBudgetProgress(
+  month: string,
+  bookId: number = 0
+): Promise<BudgetProgressData | null> {
   try {
     const query = new URLSearchParams({
       month,
       timezone: getTimeZone(),
+      book_id: bookId.toString(),
     }).toString();
     const res: BudgetResponse<BudgetProgressData> = await request(
       `/api/budget/progress?${query}`,
@@ -122,20 +132,28 @@ export async function fetchBudgetProgress(month: string): Promise<BudgetProgress
   }
 }
 
-// ===== 本地缓存（离线兜底，key 带 account 前缀） =====
+// ===== 本地缓存（离线兜底，key 带 account 前缀，非默认账本再带 bookId） =====
 
 const BUDGET_LIST_CACHE_PREFIX = 'budget_list_cache_user';
 const BUDGET_PROGRESS_CACHE_PREFIX = 'budget_progress_cache_user';
 
-export const getBudgetListCacheKey = (account: string) =>
-  `${BUDGET_LIST_CACHE_PREFIX}:${account}`;
+const bookSuffix = (bookId: number) => (bookId > 0 ? `:book:${bookId}` : '');
 
-export const getBudgetProgressCacheKey = (account: string, month: string) =>
-  `${BUDGET_PROGRESS_CACHE_PREFIX}:${account}:${month}`;
+export const getBudgetListCacheKey = (account: string, bookId: number = 0) =>
+  `${BUDGET_LIST_CACHE_PREFIX}:${account}${bookSuffix(bookId)}`;
 
-export async function loadBudgetListCache(account: string): Promise<BudgetListData | null> {
+export const getBudgetProgressCacheKey = (
+  account: string,
+  month: string,
+  bookId: number = 0
+) => `${BUDGET_PROGRESS_CACHE_PREFIX}:${account}${bookSuffix(bookId)}:${month}`;
+
+export async function loadBudgetListCache(
+  account: string,
+  bookId: number = 0
+): Promise<BudgetListData | null> {
   try {
-    const raw = await AsyncStorage.getItem(getBudgetListCacheKey(account));
+    const raw = await AsyncStorage.getItem(getBudgetListCacheKey(account, bookId));
     if (!raw) return null;
     return JSON.parse(raw) as BudgetListData;
   } catch (error) {
@@ -143,9 +161,13 @@ export async function loadBudgetListCache(account: string): Promise<BudgetListDa
   }
 }
 
-export async function saveBudgetListCache(account: string, data: BudgetListData): Promise<void> {
+export async function saveBudgetListCache(
+  account: string,
+  data: BudgetListData,
+  bookId: number = 0
+): Promise<void> {
   try {
-    await AsyncStorage.setItem(getBudgetListCacheKey(account), JSON.stringify(data));
+    await AsyncStorage.setItem(getBudgetListCacheKey(account, bookId), JSON.stringify(data));
   } catch (error) {
     console.error('Failed to save budget list cache', error);
   }
@@ -153,10 +175,11 @@ export async function saveBudgetListCache(account: string, data: BudgetListData)
 
 export async function loadBudgetProgressCache(
   account: string,
-  month: string
+  month: string,
+  bookId: number = 0
 ): Promise<BudgetProgressData | null> {
   try {
-    const raw = await AsyncStorage.getItem(getBudgetProgressCacheKey(account, month));
+    const raw = await AsyncStorage.getItem(getBudgetProgressCacheKey(account, month, bookId));
     if (!raw) return null;
     return JSON.parse(raw) as BudgetProgressData;
   } catch (error) {
@@ -166,11 +189,12 @@ export async function loadBudgetProgressCache(
 
 export async function saveBudgetProgressCache(
   account: string,
-  data: BudgetProgressData
+  data: BudgetProgressData,
+  bookId: number = 0
 ): Promise<void> {
   try {
     await AsyncStorage.setItem(
-      getBudgetProgressCacheKey(account, data.month),
+      getBudgetProgressCacheKey(account, data.month, bookId),
       JSON.stringify(data)
     );
   } catch (error) {
@@ -184,7 +208,8 @@ export type BudgetHintLevel = 'warn' | 'over';
 
 const BUDGET_HINT_PREFIX = 'budget_hint_user';
 
-export const getBudgetHintKey = (account: string) => `${BUDGET_HINT_PREFIX}:${account}`;
+export const getBudgetHintKey = (account: string, bookId: number = 0) =>
+  `${BUDGET_HINT_PREFIX}:${account}${bookSuffix(bookId)}`;
 
 // 提示去重维度 key：月份 + scope + 分类（总预算为 'total'）
 export function buildHintEntryKey(
@@ -195,9 +220,12 @@ export function buildHintEntryKey(
   return `${month}|${scope}|${scope === 'category' ? categoryId : 'total'}`;
 }
 
-export async function loadHintShownMap(account: string): Promise<Record<string, BudgetHintLevel>> {
+export async function loadHintShownMap(
+  account: string,
+  bookId: number = 0
+): Promise<Record<string, BudgetHintLevel>> {
   try {
-    const raw = await AsyncStorage.getItem(getBudgetHintKey(account));
+    const raw = await AsyncStorage.getItem(getBudgetHintKey(account, bookId));
     if (!raw) return {};
     const parsed = JSON.parse(raw);
     return parsed && typeof parsed === 'object' ? parsed : {};
@@ -208,10 +236,11 @@ export async function loadHintShownMap(account: string): Promise<Record<string, 
 
 export async function saveHintShownMap(
   account: string,
-  map: Record<string, BudgetHintLevel>
+  map: Record<string, BudgetHintLevel>,
+  bookId: number = 0
 ): Promise<void> {
   try {
-    await AsyncStorage.setItem(getBudgetHintKey(account), JSON.stringify(map));
+    await AsyncStorage.setItem(getBudgetHintKey(account, bookId), JSON.stringify(map));
   } catch (error) {
     console.error('Failed to save budget hint map', error);
   }

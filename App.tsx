@@ -12,6 +12,8 @@ import ServerAddress from './pages/ServerAddress';
 import DebugTools from './pages/DebugTools';
 import Personalization from './pages/Personalization';
 import RecurringBills from './pages/RecurringBills';
+import Sessions from './pages/Sessions';
+import Books from './pages/Books';
 import { NavigationContainer } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -23,6 +25,7 @@ import { RootStackParamList } from './types/navigation';
 import { navigationRef, resetToLogin } from './utils/navigationRef';
 import { CategoryProvider } from './context/CategoryContext';
 import { UserProvider } from './context/UserContext';
+import { BookProvider } from './context/BookContext';
 import { useReminderScheduler } from './hooks/useReminderScheduler';
 import ErrorBoundary from './components/ErrorBoundary';
 import { FeedbackWidget } from '@sentry/react-native';
@@ -76,6 +79,7 @@ function App() {
       <SafeAreaProvider>
         <CategoryProvider>
           <UserProvider>
+            <BookProvider>
             <NavigationContainer
               ref={navigationRef}
               onReady={() => sentryNavigationIntegration.registerNavigationContainer(navigationRef)}
@@ -141,8 +145,25 @@ function App() {
                   animation: 'slide_from_right',
                 }}
               />
+              <Stack.Screen
+                name="Sessions"
+                component={Sessions}
+                options={{
+                  headerShown: false,
+                  animation: 'slide_from_right',
+                }}
+              />
+              <Stack.Screen
+                name="Books"
+                component={Books}
+                options={{
+                  headerShown: false,
+                  animation: 'slide_from_right',
+                }}
+              />
             </Stack.Navigator>
             </NavigationContainer>
+            </BookProvider>
           </UserProvider>
         </CategoryProvider>
       </SafeAreaProvider>
