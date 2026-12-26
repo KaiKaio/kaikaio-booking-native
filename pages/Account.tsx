@@ -23,19 +23,13 @@ import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
 import Icon from 'react-native-vector-icons/MaterialIcons';
 import { RootStackParamList } from '../types/navigation';
 import { useUser } from '../context/UserContext';
-import { useCategory } from '../context/CategoryContext';
-import { updatePassword, updateAvatar, uploadAvatar } from '../services/user';
+import { updatePassword, updateAvatar, uploadAvatar, logout } from '../services/user';
+import { useLocalLogout } from '../hooks/useLocalLogout';
 import { setPublicKey, encryptWithOAEP } from '@/utils/encryption';
 import { isSentryEnabled, showSentryFeedback } from '@/utils/sentry';
 import { theme } from '@/theme';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import {
-  // clearUserLocalData,
-  getActiveAccount,
-  clearAllUserBillMonthCaches,
-  clearUserCategoriesCache,
-} from '@/utils/storage';
-import { clearAuthToken, clearStoredAccount } from '@/utils/authStorage';
+import { getActiveAccount } from '@/utils/storage';
 import {
   StreakData,
   isMotivationEnabled,
@@ -44,8 +38,8 @@ import {
 
 const Account = () => {
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
-  const { userInfo, loading, updateUserInfo, refreshUserInfo, resetUserInfo } = useUser();
-  const { resetCategories } = useCategory();
+  const { userInfo, loading, updateUserInfo, refreshUserInfo } = useUser();
+  const performLocalLogout = useLocalLogout();
 
   // Modal states
   const [passwordModalVisible, setPasswordModalVisible] = useState(false);
@@ -90,37 +84,12 @@ const Account = () => {
 
   const handleLogout = async () => {
     try {
-      // 获取当前账号,以便保留其离线数据
-      const currentAccount = await getActiveAccount();
-      
-      // 清除认证相关数据,但保留当前用户的离线账单
-      await clearAuthToken();
-      await clearStoredAccount();
-      const keysToRemove = [
-        'lastSelectedDate',
-      ];
-
-      // 清除月度缓存与分类缓存（覆盖遗留全局 key 与账号前缀 key）
-      const AsyncStorage = (await import('@react-native-async-storage/async-storage')).default;
-      await AsyncStorage.multiRemove(keysToRemove);
-      await clearAllUserBillMonthCaches();
-      await clearUserCategoriesCache();
-
-      // 注意: 不清除 pending_bills_user:{account} 的数据
-      // 用户重新登录时会自动恢复
-      if (currentAccount) {
-        console.log(`已退出登录,保留了 ${currentAccount} 的离线账单数据`);
-      }
-
-      resetUserInfo();
-      resetCategories();
-      navigation.reset({
-        index: 0,
-        routes: [{ name: 'Login' }],
-      });
+      // 通知服务端撤销当前 token；离线/弱网或服务端异常不阻断本地退出
+      await logout();
     } catch (error) {
-      console.error('清除本地数据失败', error);
+      console.warn('调用登出接口失败，继续清理本地登录状态', error);
     }
+    await performLocalLogout();
   };
 
   // 获取公钥用于密码加密
@@ -396,6 +365,20 @@ const Account = () => {
           <View style={styles.infoLeft}>
             <Icon name="lock" size={24} color={theme.colors.primary} />
             <Text style={styles.infoLabel}>修改密码</Text>
+          </View>
+          <View style={styles.infoRight}>
+            <Icon name="chevron-right" size={24} color={theme.colors.text.placeholder} />
+          </View>
+        </TouchableOpacity>
+
+        {/* 登录设备 */}
+        <TouchableOpacity
+          style={styles.infoRow}
+          onPress={() => navigation.navigate('Sessions')}
+        >
+          <View style={styles.infoLeft}>
+            <Icon name="devices" size={24} color={theme.colors.primary} />
+            <Text style={styles.infoLabel}>登录设备</Text>
           </View>
           <View style={styles.infoRight}>
             <Icon name="chevron-right" size={24} color={theme.colors.text.placeholder} />

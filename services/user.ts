@@ -16,6 +16,32 @@ export interface UpdateAvatarParams {
   avatar: string;
 }
 
+export interface UserSession {
+  id: number;
+  jti: string | null;
+  device: string | null;
+  ip: string | null;
+  expires_at: string;
+  created_at: string;
+  revoked: number;
+}
+
+export interface GetSessionsResponse {
+  code: number;
+  msg?: string;
+  data: {
+    sessions: UserSession[];
+  } | null;
+}
+
+export interface LogoutAllResponse {
+  code: number;
+  msg?: string;
+  data: {
+    revoked: number;
+  } | null;
+}
+
 // 获取用户信息
 export const getUserInfo = async (): Promise<{ data: UserInfo }> => {
   return request('/api/user/get_userinfo', {
@@ -58,5 +84,36 @@ export const uploadAvatar = async (uri: string): Promise<{ code: number, msg: st
       'Content-Type': 'multipart/form-data',
     },
     body: formData,
+  });
+};
+
+// 获取当前有效登录设备列表
+export const getSessions = async (): Promise<GetSessionsResponse> => {
+  return request('/api/user/sessions', {
+    method: 'GET',
+  });
+};
+
+// 撤销（下线）指定会话
+export const revokeSession = async (id: number): Promise<{ code: number; msg?: string }> => {
+  return request('/api/user/sessions/revoke', {
+    method: 'POST',
+    body: JSON.stringify({ id }),
+  });
+};
+
+// 退出当前设备登录（通知服务端撤销当前 token）
+export const logout = async (): Promise<{ code: number; msg?: string }> => {
+  return request('/api/user/logout', {
+    method: 'POST',
+    // 离线/弱网时不长时间阻塞本地退出流程
+    timeout: 5000,
+  });
+};
+
+// 全端下线（撤销本人全部会话，含当前设备）
+export const logoutAll = async (): Promise<LogoutAllResponse> => {
+  return request('/api/user/logout/all', {
+    method: 'POST',
   });
 };

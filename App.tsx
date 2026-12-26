@@ -12,6 +12,7 @@ import ServerAddress from './pages/ServerAddress';
 import DebugTools from './pages/DebugTools';
 import Personalization from './pages/Personalization';
 import RecurringBills from './pages/RecurringBills';
+import Sessions from './pages/Sessions';
 import { NavigationContainer } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -136,6 +137,14 @@ function App() {
               <Stack.Screen 
                 name="RecurringBills" 
                 component={RecurringBills}
+                options={{
+                  headerShown: false,
+                  animation: 'slide_from_right',
+                }}
+              />
+              <Stack.Screen
+                name="Sessions"
+                component={Sessions}
                 options={{
                   headerShown: false,
                   animation: 'slide_from_right',
