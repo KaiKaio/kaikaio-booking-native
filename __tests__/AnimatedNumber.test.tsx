@@ -9,8 +9,10 @@ const style = { fontSize: 20, fontWeight: 'bold' as const };
 
 /**
  * 从渲染树中提取显示文本：
- * mock 环境下 Animated.Text 透传为 RN Text，文本值通过 text prop（DerivedValue）
- * 传入，因此优先读取 props.text；同时兼容普通 children 文本。
+ * 实现改为 AnimatedTextInput + useAnimatedProps 后，mock 环境下
+ * createAnimatedComponent 为恒等函数、useAnimatedProps 直接返回回调结果，
+ * 渲染出的 TextInput 节点上文本位于 props.animatedProps.text；
+ * 同时兼容直接下发的 props.text / props.value 与普通 children 文本。
  */
 function extractText(node: any): string {
   if (node == null) return '';
@@ -20,7 +22,17 @@ function extractText(node: any): string {
   if (Array.isArray(node)) {
     return node.map(extractText).join('');
   }
-  const propText = node.props?.text;
+  const animatedProps = node.props?.animatedProps;
+  const animatedText = Array.isArray(animatedProps)
+    ? animatedProps
+        .map((item: any) => item?.text)
+        .filter((item: any) => typeof item === 'string')
+        .join('')
+    : animatedProps?.text;
+  if (typeof animatedText === 'string') {
+    return animatedText;
+  }
+  const propText = node.props?.value ?? node.props?.text;
   if (typeof propText === 'string') {
     return propText;
   }
