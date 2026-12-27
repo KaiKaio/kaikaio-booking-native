@@ -295,6 +295,13 @@ const Account = () => {
 
   const avatarUri = resolveAssetUrl(userInfo?.avatar);
   const avatarInitial = (userInfo?.username?.trim()?.charAt(0) ?? '?').toUpperCase();
+  // 头像 URL 失效（如旧服务器绝对地址、外部死链）时回退到首字母占位（issue #37）
+  const [avatarLoadFailed, setAvatarLoadFailed] = useState(false);
+  const [previewLoadFailed, setPreviewLoadFailed] = useState(false);
+  const showAvatarInitial = !avatarUri || avatarLoadFailed;
+  const previewUri = computedPreviewUri();
+  // 本地选图（file://）不走网络，失败不回退首字母，避免误伤相册预览
+  const showPreviewInitial = !previewUri || (previewLoadFailed && !localAvatarUri);
 
   if (loading && !refreshing) {
     return (
@@ -326,20 +333,23 @@ const Account = () => {
           onPress={() => {
             setLocalAvatarUri(null);
             setAvatarUrl('');
+            setAvatarLoadFailed(false);
+            setPreviewLoadFailed(false);
             setAvatarModalVisible(true);
           }}
         >
-          {avatarUri ? (
-            <Image
-              source={{ uri: avatarUri }}
-              style={styles.avatar}
-              contentFit="cover"
-              transition={200}
-            />
-          ) : (
+          {showAvatarInitial ? (
             <View style={[styles.avatar, styles.avatarInitial]}>
               <Text style={styles.avatarInitialText}>{avatarInitial}</Text>
             </View>
+          ) : (
+            <Image
+              source={{ uri: avatarUri as string }}
+              style={styles.avatar}
+              contentFit="cover"
+              transition={200}
+              onError={() => setAvatarLoadFailed(true)}
+            />
           )}
           <View style={styles.avatarEditHint}>
             <Icon name="edit" size={16} color={theme.colors.text.inverse} />
@@ -558,16 +568,17 @@ const Account = () => {
             
             {/* 头像预览 */}
             {
-              computedPreviewUri() ? (
-                <Image
-                  source={ computedPreviewUri() }
-                  style={styles.avatarPreview}
-                  contentFit="cover"
-                />
-              ) : (
+              showPreviewInitial ? (
                 <View style={[styles.avatarPreview, styles.avatarInitial]}>
                   <Text style={styles.avatarInitialText}>{avatarInitial}</Text>
                 </View>
+              ) : (
+                <Image
+                  source={ computedPreviewUri() as string }
+                  style={styles.avatarPreview}
+                  contentFit="cover"
+                  onError={() => setPreviewLoadFailed(true)}
+                />
               )
             }
 
