@@ -100,7 +100,7 @@ android {
         // For local Gradle builds this property is the source of truth; EAS builds
         // would use `autoIncrement` in eas.json instead (see README).
         versionCode Integer.parseInt((findProperty('RELEASE_VERSION_CODE') ?: '1').toString())
-        versionName "0.7.3"
+        versionName "0.8.0"
 
         buildConfigField "String", "REACT_NATIVE_RELEASE_LEVEL", "\"${findProperty('reactNativeReleaseLevel') ?: 'stable'}\""
     }
