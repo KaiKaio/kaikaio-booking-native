@@ -1,4 +1,5 @@
 import request from '../request';
+import { getRefreshToken } from '../utils/authStorage';
 
 export interface UserInfo {
   id: number,
@@ -104,8 +105,10 @@ export const revokeSession = async (id: number): Promise<{ code: number; msg?: s
 
 // 退出当前设备登录（通知服务端撤销当前 token）
 export const logout = async (): Promise<{ code: number; msg?: string }> => {
+  const refreshToken = await getRefreshToken();
   return request('/api/user/logout', {
     method: 'POST',
+    ...(refreshToken ? { body: JSON.stringify({ refreshToken }) } : {}),
     // 离线/弱网时不长时间阻塞本地退出流程
     timeout: 5000,
   });
@@ -113,7 +116,9 @@ export const logout = async (): Promise<{ code: number; msg?: string }> => {
 
 // 全端下线（撤销本人全部会话，含当前设备）
 export const logoutAll = async (): Promise<LogoutAllResponse> => {
+  const refreshToken = await getRefreshToken();
   return request('/api/user/logout/all', {
     method: 'POST',
+    ...(refreshToken ? { body: JSON.stringify({ refreshToken }) } : {}),
   });
 };

@@ -3,7 +3,12 @@ jest.mock('../request', () => ({
   default: jest.fn(() => Promise.resolve({ code: 200, data: { sessions: [] } })),
 }));
 
+jest.mock('../utils/authStorage', () => ({
+  getRefreshToken: jest.fn(),
+}));
+
 import request from '../request';
+import { getRefreshToken } from '../utils/authStorage';
 import {
   UserSession,
   getSessions,
@@ -19,6 +24,7 @@ import {
 } from '../utils/session';
 
 const mockRequest = request as jest.Mock;
+const mockGetRefreshToken = getRefreshToken as jest.Mock;
 
 function makeToken(payload: Record<string, unknown>): string {
   const encode = (obj: Record<string, unknown>) =>
@@ -43,6 +49,8 @@ describe('会话管理接口对接（services/user）', () => {
   beforeEach(() => {
     mockRequest.mockClear();
     mockRequest.mockResolvedValue({ code: 200 });
+    mockGetRefreshToken.mockReset();
+    mockGetRefreshToken.mockResolvedValue('rt-test');
   });
 
   it('getSessions 调用 GET /api/user/sessions', async () => {
@@ -58,7 +66,17 @@ describe('会话管理接口对接（services/user）', () => {
     });
   });
 
-  it('logout 调用 POST /api/user/logout 并带短线超时', async () => {
+  it('logout 携带 refreshToken 调用 POST /api/user/logout 并带短线超时', async () => {
+    await logout();
+    expect(mockRequest).toHaveBeenCalledWith('/api/user/logout', {
+      method: 'POST',
+      body: JSON.stringify({ refreshToken: 'rt-test' }),
+      timeout: 5000,
+    });
+  });
+
+  it('logout 在无 refreshToken 时不带 body', async () => {
+    mockGetRefreshToken.mockResolvedValue(null);
     await logout();
     expect(mockRequest).toHaveBeenCalledWith('/api/user/logout', {
       method: 'POST',
@@ -66,7 +84,16 @@ describe('会话管理接口对接（services/user）', () => {
     });
   });
 
-  it('logoutAll 调用 POST /api/user/logout/all', async () => {
+  it('logoutAll 携带 refreshToken 调用 POST /api/user/logout/all', async () => {
+    await logoutAll();
+    expect(mockRequest).toHaveBeenCalledWith('/api/user/logout/all', {
+      method: 'POST',
+      body: JSON.stringify({ refreshToken: 'rt-test' }),
+    });
+  });
+
+  it('logoutAll 在无 refreshToken 时不带 body', async () => {
+    mockGetRefreshToken.mockResolvedValue(null);
     await logoutAll();
     expect(mockRequest).toHaveBeenCalledWith('/api/user/logout/all', { method: 'POST' });
   });
