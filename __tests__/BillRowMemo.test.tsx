@@ -309,7 +309,8 @@ describe('BillRowMemo', () => {
     const cardNodes = renderer.root.findAll(
       (n: any) =>
         n.props?.style &&
-        StyleSheet.flatten(n.props.style)?.overflow === 'hidden'
+        StyleSheet.flatten(n.props.style)?.elevation === 2 &&
+        StyleSheet.flatten(n.props.style)?.marginHorizontal !== undefined
     );
     expect(cardNodes.length).toBeGreaterThan(0);
     expect(StyleSheet.flatten(cardNodes[0].props.style)).toMatchObject({
@@ -334,6 +335,89 @@ describe('BillRowMemo', () => {
     await flush();
 
     expect(state.renderCount).toBe(0);
+
+    await act(async () => { renderer.unmount(); });
+  });
+
+  function findCardNode(renderer: TestRenderer.ReactTestRenderer) {
+    const nodes = renderer.root.findAll((n: any) => {
+      const flat = n.props?.style ? StyleSheet.flatten(n.props.style) : null;
+      return !!flat && flat.elevation === 2 && flat.marginHorizontal !== undefined;
+    });
+    expect(nodes.length).toBeGreaterThan(0);
+    return nodes[0];
+  }
+
+  it('首 item 行带 gap 偏移且不裁剪', async () => {
+    const firstRow: BillRow = {
+      kind: 'item',
+      key: 'item:local_a',
+      item: baseItem,
+      isFirstItem: true,
+      isLastItem: false,
+      isGroupLastRow: false,
+    };
+
+    let renderer!: TestRenderer.ReactTestRenderer;
+    await act(async () => {
+      renderer = TestRenderer.create(<BillRowItem row={firstRow} />);
+    });
+    await flush();
+
+    const style = StyleSheet.flatten(findCardNode(renderer).props.style);
+    expect(style.marginTop).toBe(-12);
+    expect(style.borderTopLeftRadius).toBe(12);
+    expect(style.overflow).not.toBe('hidden');
+
+    await act(async () => { renderer.unmount(); });
+  });
+
+  it('中间行保留 overflow 裁剪、无圆角无 gap', async () => {
+    const middleRow: BillRow = {
+      kind: 'item',
+      key: 'item:local_a',
+      item: baseItem,
+      isFirstItem: false,
+      isGroupLastRow: false,
+    };
+
+    let renderer!: TestRenderer.ReactTestRenderer;
+    await act(async () => {
+      renderer = TestRenderer.create(<BillRowItem row={middleRow} />);
+    });
+    await flush();
+
+    const style = StyleSheet.flatten(findCardNode(renderer).props.style);
+    expect(style.overflow).toBe('hidden');
+    expect(style.borderTopLeftRadius).toBeUndefined();
+    expect(style.borderTopRightRadius).toBeUndefined();
+    expect(style.borderBottomLeftRadius).toBeUndefined();
+    expect(style.borderBottomRightRadius).toBeUndefined();
+    expect(style.marginTop).not.toBe(-12);
+
+    await act(async () => { renderer.unmount(); });
+  });
+
+  it('组尾行带底部圆角且不裁剪', async () => {
+    const groupLastRow: BillRow = {
+      kind: 'item',
+      key: 'item:local_a',
+      item: baseItem,
+      isFirstItem: false,
+      isLastItem: true,
+      isGroupLastRow: true,
+    };
+
+    let renderer!: TestRenderer.ReactTestRenderer;
+    await act(async () => {
+      renderer = TestRenderer.create(<BillRowItem row={groupLastRow} />);
+    });
+    await flush();
+
+    const style = StyleSheet.flatten(findCardNode(renderer).props.style);
+    expect(style.borderBottomLeftRadius).toBe(12);
+    expect(style.borderBottomRightRadius).toBe(12);
+    expect(style.overflow).not.toBe('hidden');
 
     await act(async () => { renderer.unmount(); });
   });

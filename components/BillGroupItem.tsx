@@ -142,8 +142,10 @@ const BillRowItemComponent: React.FC<BillRowProps> = ({ row, isHighlighted }) =>
     <View
       style={[
         styles.rowCard,
+        row.isFirstItem && styles.rowCardGap,
         row.isFirstItem && styles.rowCardFirst,
         row.isGroupLastRow && styles.rowCardLast,
+        !row.isFirstItem && !row.isGroupLastRow && styles.rowCardClip,
       ]}
     >
       <BillItem
@@ -196,12 +198,16 @@ const styles = StyleSheet.create({
     marginTop: 16,
     borderTopLeftRadius: 12,
     borderTopRightRadius: 12,
-    elevation: 2,
   },
   rowCard: {
     marginHorizontal: theme.spacing.md,
-    overflow: 'hidden',
     elevation: 2,
+  },
+  rowCardGap: {
+    marginTop: -12,
+  },
+  rowCardClip: {
+    overflow: 'hidden',
   },
   rowCardFirst: {
     borderTopLeftRadius: 12,
