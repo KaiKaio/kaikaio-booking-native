@@ -10,6 +10,7 @@ import {
   loadPendingConfirms,
   loadRecurringBills,
   parseDateStr,
+  resolveRecurringBookId,
   savePendingConfirms,
   saveRecurringBills,
   todayStr,
@@ -41,7 +42,8 @@ function advanceBill(bill: RecurringBill, dueDate: string): RecurringBill {
  */
 async function generateBill(bill: RecurringBill, dueDate: string, account: string): Promise<void> {
   const params = buildAddBillParams(bill, dueDate);
-  const localId = `recurring_${bill.id}_${dueDate}`;
+  const bookId = resolveRecurringBookId(bill);
+  const localId = `recurring_${bill.id}_${bookId}_${dueDate}`;
 
   try {
     const res = await addBill({ ...params, client_local_id: localId });
@@ -63,6 +65,7 @@ async function generateBill(bill: RecurringBill, dueDate: string, account: strin
       rawAmount: bill.amount,
       syncStatus: 'failed' as const,
       localId,
+      bookId,
       retryParams: { ...params, client_local_id: localId },
     };
     await enqueuePendingBill(account, item);

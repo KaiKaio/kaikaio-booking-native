@@ -18,6 +18,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { theme } from '@/theme';
 import { RootStackParamList } from '../types/navigation';
 import { useCategory } from '../context/CategoryContext';
+import { useBook } from '../context/BookContext';
 import CategoryIcon from '../components/CategoryIcon';
 import DatePicker from '../components/DatePicker';
 import { getActiveAccount } from '../utils/storage';
@@ -33,6 +34,7 @@ import {
   generateRecurringId,
   formatDateStr,
   parseDateStr,
+  resolveRecurringBookId,
   todayStr,
 } from '../services/recurringBills';
 
@@ -64,6 +66,14 @@ const EMPTY_FORM: FormState = {
 const RecurringBills = () => {
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const { categories } = useCategory();
+  const { books, currentBookId, currentBookName } = useBook();
+
+  const getBookName = (bookId: number) => {
+    if (bookId === currentBookId) return currentBookName;
+    const matched = books.find(b => b.id === bookId);
+    if (matched) return matched.name;
+    return bookId === 0 ? '默认账本' : `账本#${bookId}`;
+  };
 
   const [bills, setBills] = useState<RecurringBill[]>([]);
   const [formVisible, setFormVisible] = useState(false);
@@ -152,6 +162,10 @@ const RecurringBills = () => {
           ? form.startDate
           : editingBill.nextDueDate,
       createdAt: editingBill?.createdAt ?? Date.now(),
+      // 新建归属当前账本；编辑保持原账本，不随当前选中账本迁移
+      bookId: editingBill
+        ? resolveRecurringBookId(editingBill)
+        : resolveRecurringBookId({ bookId: currentBookId }),
     };
 
     await upsertRecurringBill(account, bill);
@@ -204,7 +218,7 @@ const RecurringBills = () => {
             <Text style={styles.modeBadge}>{MODE_LABELS[bill.mode]}</Text>
           </View>
           <Text style={styles.billMeta}>
-            {CYCLE_LABELS[bill.cycle]} · {bill.categoryName} · 下次 {bill.nextDueDate}
+            {CYCLE_LABELS[bill.cycle]} · {bill.categoryName} · 账本：{getBookName(resolveRecurringBookId(bill))} · 下次 {bill.nextDueDate}
           </Text>
         </View>
       </View>

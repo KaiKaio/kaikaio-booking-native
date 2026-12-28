@@ -26,6 +26,15 @@ export interface RecurringBill {
   // 下一次应生成账单的日期 YYYY-MM-DD
   nextDueDate: string;
   createdAt: number;
+  bookId?: number; // 所属账本，0 = 默认账本；旧数据缺省按 0 处理
+}
+
+/**
+ * 归一化周期账单所属账本：非法值（非整数/负数/NaN/undefined）一律按默认账本 0 处理。
+ */
+export function resolveRecurringBookId(bill: Pick<RecurringBill, 'bookId'>): number {
+  const n = bill?.bookId;
+  return typeof n === 'number' && Number.isInteger(n) && n >= 0 ? n : 0;
 }
 
 export const CYCLE_LABELS: Record<RecurringCycle, string> = {
@@ -145,6 +154,7 @@ export function buildAddBillParams(bill: RecurringBill, dueDate: string): AddBil
     date: new Date(dueDate).getTime(),
     pay_type: Number(bill.type),
     remark: `[周期]${bill.name}|cfg:${bill.id}|due:${dueDate}`,
+    book_id: resolveRecurringBookId(bill),
   };
 }
 
@@ -171,7 +181,11 @@ export async function loadRecurringBills(account: string): Promise<RecurringBill
     const raw = await AsyncStorage.getItem(getRecurringBillsKey(account));
     if (!raw) return [];
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
+    if (!Array.isArray(parsed)) return [];
+    return parsed.map((bill: RecurringBill) => ({
+      ...bill,
+      bookId: resolveRecurringBookId(bill),
+    }));
   } catch (error) {
     console.error('Failed to load recurring bills', error);
     return [];
