@@ -309,17 +309,19 @@ describe('BillRowMemo', () => {
     const cardNodes = renderer.root.findAll(
       (n: any) =>
         n.props?.style &&
-        StyleSheet.flatten(n.props.style)?.elevation === 2 &&
+        StyleSheet.flatten(n.props.style)?.borderTopLeftRadius === 12 &&
         StyleSheet.flatten(n.props.style)?.marginHorizontal !== undefined
     );
     expect(cardNodes.length).toBeGreaterThan(0);
-    expect(StyleSheet.flatten(cardNodes[0].props.style)).toMatchObject({
+    const flatStyle = StyleSheet.flatten(cardNodes[0].props.style);
+    expect(flatStyle).toMatchObject({
       borderTopLeftRadius: 12,
       borderTopRightRadius: 12,
       borderBottomLeftRadius: 12,
       borderBottomRightRadius: 12,
-      elevation: 2,
     });
+    // #40：扁平化行不应有 elevation 阴影（此前 elevation: 2 导致分组首/尾 item 露出阴影）
+    expect(flatStyle.elevation).toBeUndefined();
 
     await act(async () => { renderer.unmount(); });
   });
@@ -342,7 +344,7 @@ describe('BillRowMemo', () => {
   function findCardNode(renderer: TestRenderer.ReactTestRenderer) {
     const nodes = renderer.root.findAll((n: any) => {
       const flat = n.props?.style ? StyleSheet.flatten(n.props.style) : null;
-      return !!flat && flat.elevation === 2 && flat.marginHorizontal !== undefined;
+      return !!flat && flat.marginHorizontal !== undefined;
     });
     expect(nodes.length).toBeGreaterThan(0);
     return nodes[0];

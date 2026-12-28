@@ -201,7 +201,6 @@ const styles = StyleSheet.create({
   },
   rowCard: {
     marginHorizontal: theme.spacing.md,
-    elevation: 2,
   },
   rowCardGap: {
     marginTop: -12,
