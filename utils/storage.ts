@@ -17,6 +17,7 @@ export const getAutoBillNotificationKey = (account: string) =>
   `${AUTO_BILL_NOTIFICATION_PREFIX}:${account}`;
 
 export const BILL_MONTH_CACHE_PREFIX = 'bills_month_cache_';
+export const BILL_MONTH_CACHE_MAX_MONTHS_PER_BOOK = 12;
 const LEGACY_BILL_CACHE_PREFIX = 'bills_cache_';
 const LEGACY_BILL_META_PREFIX = 'bills_meta_';
 
@@ -49,6 +50,89 @@ export async function clearAllUserBillMonthCaches(): Promise<void> {
   );
   if (monthCacheKeys.length > 0) {
     await AsyncStorage.multiRemove(monthCacheKeys);
+  }
+}
+
+const BILL_MONTH_PATTERN = /^\d{4}-\d{2}$/;
+
+/**
+ * 按账号、按账本淘汰超出上限的月度缓存（按 key 中的月份从旧到新淘汰）
+ * protectedKey 在本次淘汰中受保护，不会被立刻删除
+ */
+export async function pruneAccountBillMonthCaches(
+  account: string,
+  protectedKey?: string
+): Promise<void> {
+  if (!account) return;
+
+  const prefix = `${BILL_MONTH_CACHE_PREFIX}${account}:`;
+  const allKeys = await AsyncStorage.getAllKeys();
+  const accountKeys = allKeys.filter(key => key.startsWith(prefix));
+
+  const buckets = new Map<number, Array<{ key: string; month: string }>>();
+  for (const key of accountKeys) {
+    const rest = key.slice(prefix.length);
+    const parts = rest.split(':');
+    let bookId: number;
+    let month: string;
+
+    if (parts.length === 1) {
+      month = parts[0];
+      bookId = 0;
+    } else if (parts.length === 2 && /^\d+$/.test(parts[0])) {
+      bookId = parseInt(parts[0], 10);
+      month = parts[1];
+    } else {
+      continue;
+    }
+
+    if (!BILL_MONTH_PATTERN.test(month)) {
+      continue;
+    }
+
+    const bucket = buckets.get(bookId);
+    if (bucket) {
+      bucket.push({ key, month });
+    } else {
+      buckets.set(bookId, [{ key, month }]);
+    }
+  }
+
+  const keysToRemove: string[] = [];
+  buckets.forEach(bucket => {
+    if (bucket.length <= BILL_MONTH_CACHE_MAX_MONTHS_PER_BOOK) return;
+
+    const hasProtected = protectedKey
+      ? bucket.some(item => item.key === protectedKey)
+      : false;
+    const others = bucket
+      .filter(item => item.key !== protectedKey)
+      .sort((a, b) => (a.month < b.month ? 1 : a.month > b.month ? -1 : 0));
+    const quota = hasProtected
+      ? BILL_MONTH_CACHE_MAX_MONTHS_PER_BOOK - 1
+      : BILL_MONTH_CACHE_MAX_MONTHS_PER_BOOK;
+    others.slice(quota).forEach(item => keysToRemove.push(item.key));
+  });
+
+  if (keysToRemove.length > 0) {
+    await AsyncStorage.multiRemove(keysToRemove);
+  }
+}
+
+/**
+ * 清除指定账号指定账本的全部月度缓存（默认账本 bookId=0 不清理）
+ */
+export async function clearBookBillMonthCaches(
+  account: string,
+  bookId: number
+): Promise<void> {
+  if (!account || bookId <= 0) return;
+
+  const prefix = `${BILL_MONTH_CACHE_PREFIX}${account}:${bookId}:`;
+  const allKeys = await AsyncStorage.getAllKeys();
+  const keysToRemove = allKeys.filter(key => key.startsWith(prefix));
+  if (keysToRemove.length > 0) {
+    await AsyncStorage.multiRemove(keysToRemove);
   }
 }
 

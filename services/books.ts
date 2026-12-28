@@ -1,5 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import request from '../request';
+import { clearBookBillMonthCaches, getActiveAccount } from '../utils/storage';
 
 
 // ===== 多账本（issue #28） =====
@@ -95,8 +96,19 @@ export async function deleteBook(id: number): Promise<DeleteBookResult> {
   });
   const movedBills = Number(res?.data?.movedBills);
   const deleted = Number(res?.data?.deleted);
-  return {
+  const result = {
     movedBills: Number.isFinite(movedBills) ? movedBills : 0,
     deleted: Number.isFinite(deleted) ? deleted : 1,
   };
+
+  try {
+    const account = await getActiveAccount();
+    if (account) {
+      await clearBookBillMonthCaches(account, id);
+    }
+  } catch (error) {
+    console.error('Failed to clear book month cache', error);
+  }
+
+  return result;
 }

@@ -17,7 +17,7 @@ import {
   TrashListResponse,
   TrashListResponseData,
 } from '../types/bill';
-import { getBillMonthCacheKeyForAccount } from '@/utils/storage';
+import { getBillMonthCacheKeyForAccount, pruneAccountBillMonthCaches } from '@/utils/storage';
 import { mergeDailyBillPages } from '../utils/billPaging';
 
 /** 单页大小（issue #17：原写死 1000 且无翻页） */
@@ -133,10 +133,14 @@ export const saveBillMonthCache = async (
     updatedAt: Date.now(),
   };
 
-  await AsyncStorage.setItem(
-    getBillMonthCacheKeyForAccount(account, month, bookId),
-    JSON.stringify(cacheData)
-  );
+  const cacheKey = getBillMonthCacheKeyForAccount(account, month, bookId);
+  await AsyncStorage.setItem(cacheKey, JSON.stringify(cacheData));
+
+  try {
+    await pruneAccountBillMonthCaches(account, cacheKey);
+  } catch (error) {
+    console.error('Failed to prune month cache', error);
+  }
 };
 
 export const loadBillMonthCache = async (
