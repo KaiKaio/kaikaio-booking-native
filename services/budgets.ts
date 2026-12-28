@@ -132,6 +132,219 @@ export async function fetchBudgetProgress(
   }
 }
 
+// ===== 月度预算快照 / 滚入 / 历史（issue #47） =====
+
+export interface MonthlyBudgetConfig {
+  totalBudget: { amount: number; carriedIn: number; updatedAt?: number } | null;
+  categoryBudgets: Array<{
+    id?: number;
+    categoryId: number;
+    categoryName: string;
+    amount: number;
+    carriedIn: number;
+    updatedAt?: number;
+  }>;
+  source: 'snapshot' | 'config';
+}
+
+export interface MonthlyTotalBudgetProgress {
+  amount: number;
+  carriedIn: number;
+  used: number;
+  available: number;
+  ratio: number;
+}
+
+export interface MonthlyBudgetProgress {
+  month: string;
+  source: 'snapshot' | 'config';
+  totalBudget: MonthlyTotalBudgetProgress | null;
+  categoryBudgets: BudgetProgressItem[];
+}
+
+export interface BudgetHistoryMonth {
+  month: string;
+  source: 'snapshot' | 'config';
+  budgetAmount: number;
+  carriedIn: number;
+  expense: number;
+  available: number;
+  achievementRatio: number;
+}
+
+export interface BudgetHistoryData {
+  months: BudgetHistoryMonth[];
+}
+
+export async function fetchMonthlyConfig(
+  month: string,
+  bookId: number = 0
+): Promise<MonthlyBudgetConfig | null> {
+  try {
+    const query = new URLSearchParams({
+      month,
+      timezone: getTimeZone(),
+      book_id: bookId.toString(),
+    }).toString();
+    const res: BudgetResponse<MonthlyBudgetConfig> = await request(
+      `/api/budget/monthly?${query}`,
+      { method: 'GET', raw: true }
+    );
+    if (res?.code !== 200) return null;
+    return res.data ?? null;
+  } catch (error) {
+    console.error('fetchMonthlyConfig failed', error);
+    return null;
+  }
+}
+
+export async function saveMonthlyBudget(params: {
+  month: string;
+  scope: BudgetScope;
+  categoryId?: number;
+  amount: number;
+  bookId?: number;
+}): Promise<boolean> {
+  try {
+    const { bookId, scope, categoryId, ...rest } = params;
+    const body: Record<string, unknown> = {
+      ...rest,
+      scope,
+      book_id: bookId ?? 0,
+    };
+    if (scope === 'category') {
+      body.categoryId = categoryId;
+    }
+    const res: BudgetResponse<unknown> = await request('/api/budget/monthly/save', {
+      method: 'POST',
+      body: JSON.stringify(body),
+      raw: true,
+    });
+    return res?.code === 200;
+  } catch (error) {
+    console.error('saveMonthlyBudget failed', error);
+    return false;
+  }
+}
+
+export async function deleteMonthlyBudget(params: {
+  month: string;
+  scope: BudgetScope;
+  categoryId?: number;
+  bookId?: number;
+}): Promise<boolean> {
+  try {
+    const { bookId, scope, categoryId, ...rest } = params;
+    const body: Record<string, unknown> = {
+      ...rest,
+      scope,
+      book_id: bookId ?? 0,
+    };
+    if (scope === 'category') {
+      body.categoryId = categoryId;
+    }
+    const res: BudgetResponse<unknown> = await request('/api/budget/monthly/delete', {
+      method: 'POST',
+      body: JSON.stringify(body),
+      raw: true,
+    });
+    return res?.code === 200;
+  } catch (error) {
+    console.error('deleteMonthlyBudget failed', error);
+    return false;
+  }
+}
+
+export async function fetchMonthlyProgress(
+  month: string,
+  bookId: number = 0
+): Promise<MonthlyBudgetProgress | null> {
+  try {
+    const query = new URLSearchParams({
+      month,
+      timezone: getTimeZone(),
+      book_id: bookId.toString(),
+    }).toString();
+    const res: BudgetResponse<MonthlyBudgetProgress> = await request(
+      `/api/budget/monthly/progress?${query}`,
+      { method: 'GET', raw: true }
+    );
+    if (res?.code !== 200) return null;
+    return res.data ?? null;
+  } catch (error) {
+    console.error('fetchMonthlyProgress failed', error);
+    return null;
+  }
+}
+
+export async function fetchBudgetHistory(
+  startMonth: string,
+  endMonth: string,
+  bookId: number = 0
+): Promise<BudgetHistoryData | null> {
+  try {
+    const query = new URLSearchParams({
+      startMonth,
+      endMonth,
+      timezone: getTimeZone(),
+      book_id: bookId.toString(),
+    }).toString();
+    const res: BudgetResponse<BudgetHistoryData> = await request(
+      `/api/budget/history?${query}`,
+      { method: 'GET', raw: true }
+    );
+    if (res?.code !== 200) return null;
+    return res.data ?? null;
+  } catch (error) {
+    console.error('fetchBudgetHistory failed', error);
+    return null;
+  }
+}
+
+// 'YYYY-MM' 加减月份（纯字符串运算，不依赖 Date 时区）
+export function addMonths(month: string, delta: number): string {
+  const [yearStr, monthStr] = month.split('-');
+  const year = parseInt(yearStr, 10);
+  const mon = parseInt(monthStr, 10);
+  const total = year * 12 + (mon - 1) + delta;
+  const nextYear = Math.floor(total / 12);
+  const nextMonth = (total % 12) + 1;
+  return `${nextYear}-${String(nextMonth).padStart(2, '0')}`;
+}
+
+// 把 monthly/progress 响应转成现有 BudgetProgressData，供统计页与超支提醒复用
+export function toProgressFromMonthly(
+  monthly: MonthlyBudgetProgress,
+  _fallbackCache?: BudgetProgressData | null
+): BudgetProgressData {
+  return {
+    month: monthly.month,
+    totalBudget: monthly.totalBudget
+      ? {
+          amount: monthly.totalBudget.amount,
+          used: monthly.totalBudget.used,
+          ratio: monthly.totalBudget.ratio,
+        }
+      : null,
+    categoryBudgets: (monthly.categoryBudgets || []).map(item => ({
+      categoryId: item.categoryId,
+      categoryName: item.categoryName,
+      amount: item.amount,
+      used: item.used,
+      ratio: item.ratio,
+    })),
+  };
+}
+
+// 以 month 为最后一个月，向前取 count 个月（含首尾）
+export function buildBudgetHistoryRange(
+  month: string,
+  count: number = 6
+): { startMonth: string; endMonth: string } {
+  const startMonth = addMonths(month, -(Math.max(count, 1) - 1));
+  return { startMonth, endMonth: month };
+}
+
 // ===== 本地缓存（离线兜底，key 带 account 前缀，非默认账本再带 bookId） =====
 
 const BUDGET_LIST_CACHE_PREFIX = 'budget_list_cache_user';

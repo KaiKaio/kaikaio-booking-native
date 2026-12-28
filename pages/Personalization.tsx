@@ -34,10 +34,10 @@ import { isMotivationEnabled, setMotivationEnabled } from '../services/bookkeepi
 import {
   BudgetListData,
   BudgetScope,
-  deleteBudget,
+  deleteMonthlyBudget,
   fetchBudgetList,
-  saveBudget,
   saveBudgetListCache,
+  saveMonthlyBudget,
 } from '../services/budgets';
 import { useCategory } from '../context/CategoryContext';
 import { useBook } from '../context/BookContext';
@@ -199,7 +199,10 @@ const Personalization = () => {
       return;
     }
     setBudgetSaving(true);
-    const ok = await saveBudget({
+    const now = new Date();
+    const currentMonthStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+    const ok = await saveMonthlyBudget({
+      month: currentMonthStr,
       scope: budgetScope,
       categoryId: budgetScope === 'category' ? budgetCategoryId : undefined,
       amount,
@@ -222,7 +225,10 @@ const Personalization = () => {
   // P3：删除预算
   const handleDeleteBudget = useCallback(async () => {
     setBudgetSaving(true);
-    const ok = await deleteBudget({
+    const now = new Date();
+    const currentMonthStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+    const ok = await deleteMonthlyBudget({
+      month: currentMonthStr,
       scope: budgetScope,
       categoryId: budgetScope === 'category' ? budgetCategoryId : undefined,
       bookId: currentBookId,
@@ -415,7 +421,7 @@ const Personalization = () => {
             <View style={styles.settingInfo}>
               <Text style={styles.settingTitle}>月度总预算</Text>
               <Text style={styles.settingDescription}>
-                统计页展示进度，接近上限时变色预警
+                保存为当月预算快照，统计页优先按月展示并计算结余滚入
               </Text>
             </View>
             <TouchableOpacity onPress={() => openBudgetModal('total', undefined, budgetList?.totalBudget?.amount)}>

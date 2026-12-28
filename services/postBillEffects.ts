@@ -7,12 +7,13 @@ import {
 } from './bookkeepingStreak';
 import {
   detectBudgetAlerts,
-  fetchBudgetProgress,
+  fetchMonthlyProgress,
   loadBudgetListCache,
   loadBudgetProgressCache,
   loadHintShownMap,
   saveBudgetProgressCache,
   saveHintShownMap,
+  toProgressFromMonthly,
 } from './budgets';
 import { loadReminderSettings } from './reminderSettings';
 
@@ -67,11 +68,12 @@ export async function runPostBillEffects(
       return;
     }
 
-    let progress = await fetchBudgetProgress(month, bookId);
-    if (!progress) {
-      progress = await loadBudgetProgressCache(account, month, bookId);
-    } else {
+    const monthly = await fetchMonthlyProgress(month, bookId);
+    let progress = monthly ? toProgressFromMonthly(monthly) : null;
+    if (progress) {
       await saveBudgetProgressCache(account, progress, bookId);
+    } else {
+      progress = await loadBudgetProgressCache(account, month, bookId);
     }
     if (!progress) return;
 

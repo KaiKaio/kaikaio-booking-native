@@ -1,5 +1,13 @@
 import React, { useState, useEffect } from 'react';
-import { View, Text, StyleSheet, ScrollView, ActivityIndicator, RefreshControl } from 'react-native';
+import {
+  View,
+  Text,
+  StyleSheet,
+  ScrollView,
+  ActivityIndicator,
+  RefreshControl,
+  TouchableOpacity,
+} from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { getBillStatistics, loadBillMonthCache, saveBillMonthCache } from '../services/bill';
 import { StatisticsResponseData } from '../types/bill';
@@ -14,10 +22,15 @@ import {
 } from '../services/bookkeepingStreak';
 import {
   BUDGET_WARN_RATIO,
+  BudgetHistoryData,
   BudgetProgressData,
+  buildBudgetHistoryRange,
+  fetchBudgetHistory,
   fetchBudgetProgress,
+  fetchMonthlyProgress,
   loadBudgetProgressCache,
   saveBudgetProgressCache,
+  toProgressFromMonthly,
 } from '../services/budgets';
 import { useBook } from '../context/BookContext';
 
@@ -71,6 +84,14 @@ const Statistics = () => {
   const [streak, setStreak] = useState<StreakData | null>(null);
   // P3：当月预算进度（未设置任何预算时为 null）
   const [budgetProgress, setBudgetProgress] = useState<BudgetProgressData | null>(null);
+  // issue #47：预算数据来源（snapshot = 月度快照，config = 默认配置回退）
+  const [budgetSource, setBudgetSource] = useState<'snapshot' | 'config' | null>(null);
+  // issue #47：总预算上月结余滚入（仅显示用，不并入旧 BudgetProgressData）
+  const [monthlyTotalCarriedIn, setMonthlyTotalCarriedIn] = useState<number | null>(null);
+  // issue #47：近 6 个月达成率折叠区
+  const [historyExpanded, setHistoryExpanded] = useState(false);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [budgetHistory, setBudgetHistory] = useState<BudgetHistoryData | null>(null);
 
   // 拉取 streak（服务端权威，本地缓存兑底）
   const loadStreak = React.useCallback(async () => {
@@ -84,20 +105,50 @@ const Statistics = () => {
     setStreak(result);
   }, []);
 
-  // 拉取指定月份的预算进度（失败时回退本地缓存，按当前账本隔离）
+  // 拉取指定月份的预算进度（优先月度接口，失败回退旧接口/本地缓存，按当前账本隔离）
   const loadBudgetProgress = React.useCallback(async (month: string) => {
     const account = await getActiveAccount();
     if (!account) return;
+    const monthly = await fetchMonthlyProgress(month, currentBookId);
+    if (monthly) {
+      const progress = toProgressFromMonthly(monthly);
+      await saveBudgetProgressCache(account, progress, currentBookId);
+      const hasBudget = !!monthly.totalBudget || monthly.categoryBudgets.length > 0;
+      setBudgetProgress(hasBudget ? progress : null);
+      setBudgetSource(monthly.source);
+      setMonthlyTotalCarriedIn(monthly.totalBudget?.carriedIn ?? null);
+      return;
+    }
     let progress = await fetchBudgetProgress(month, currentBookId);
     if (progress) {
       await saveBudgetProgressCache(account, progress, currentBookId);
+      setBudgetSource('config');
     } else {
       progress = await loadBudgetProgressCache(account, month, currentBookId);
+      setBudgetSource(null);
     }
+    setMonthlyTotalCarriedIn(null);
     const hasBudget =
       !!progress && (!!progress.totalBudget || progress.categoryBudgets.length > 0);
     setBudgetProgress(hasBudget ? progress : null);
   }, [currentBookId]);
+
+  // issue #47：加载近 count 个月预算达成率
+  const loadBudgetHistory = React.useCallback(async (month: string) => {
+    setHistoryLoading(true);
+    const { startMonth, endMonth } = buildBudgetHistoryRange(month, 6);
+    const history = await fetchBudgetHistory(startMonth, endMonth, currentBookId);
+    setBudgetHistory(history);
+    setHistoryLoading(false);
+  }, [currentBookId]);
+
+  const handleToggleHistory = React.useCallback(() => {
+    const next = !historyExpanded;
+    setHistoryExpanded(next);
+    if (next) {
+      loadBudgetHistory(currentMonth);
+    }
+  }, [historyExpanded, currentMonth, loadBudgetHistory]);
 
   const fetchData = React.useCallback(async (monthToFetch: string, isRefresh = false) => {
     const account = await getActiveAccount();
@@ -163,6 +214,11 @@ const Statistics = () => {
     // 切换账本后清空旧账本数据，避免闪烁旧账本统计/预算
     setData(null);
     setBudgetProgress(null);
+    setBudgetSource(null);
+    setMonthlyTotalCarriedIn(null);
+    setBudgetHistory(null);
+    setHistoryExpanded(false);
+    setHistoryLoading(false);
     fetchData(currentMonth);
     loadStreak();
     loadBudgetProgress(currentMonth);
@@ -223,7 +279,12 @@ const Statistics = () => {
       {/* P3：预算进度卡片（设置了预算才展示，接近上限变色预警） */}
       {!!budgetProgress && (
         <View style={styles.budgetCard}>
-          <Text style={styles.budgetCardTitle}>{budgetProgress.month} 预算</Text>
+          <View style={styles.budgetCardHeader}>
+            <Text style={styles.budgetCardTitle}>{budgetProgress.month} 预算</Text>
+            {budgetSource === 'config' && (
+              <Text style={styles.budgetSourceHint}>（默认配置）</Text>
+            )}
+          </View>
           {budgetProgress.totalBudget && (
             <BudgetProgressRow
               label="总预算"
@@ -231,6 +292,11 @@ const Statistics = () => {
               used={budgetProgress.totalBudget.used}
               ratio={budgetProgress.totalBudget.ratio}
             />
+          )}
+          {monthlyTotalCarriedIn !== null && monthlyTotalCarriedIn > 0 && (
+            <Text style={styles.carriedInText}>
+              上月结余滚入 ￥{monthlyTotalCarriedIn.toFixed(2)}
+            </Text>
           )}
           {budgetProgress.categoryBudgets.map(item => (
             <BudgetProgressRow
@@ -241,6 +307,50 @@ const Statistics = () => {
               ratio={item.ratio}
             />
           ))}
+          {budgetSource !== 'snapshot' && (
+            <Text style={styles.budgetConfigHint}>
+              尚未保存本月预算快照，可在「个性化 → 月度预算」保存（当前显示默认配置）
+            </Text>
+          )}
+          <TouchableOpacity
+            style={styles.historyToggle}
+            activeOpacity={0.7}
+            onPress={handleToggleHistory}
+          >
+            <Text style={styles.historyToggleText}>近 6 个月达成率</Text>
+            <Text style={styles.historyToggleIcon}>{historyExpanded ? '▲' : '▼'}</Text>
+          </TouchableOpacity>
+          {historyExpanded && (
+            <View style={styles.historySection}>
+              {historyLoading ? (
+                <ActivityIndicator size="small" color={theme.colors.primary} />
+              ) : !budgetHistory || budgetHistory.months.length === 0 ? (
+                <Text style={styles.historyEmpty}>暂无历史数据</Text>
+              ) : (
+                budgetHistory.months.map(item => (
+                  <View key={item.month} style={styles.historyRow}>
+                    {item.budgetAmount <= 0 ? (
+                      <Text style={styles.historyText}>{item.month}  未设预算</Text>
+                    ) : (
+                      <>
+                        <Text style={styles.historyText}>
+                          {item.month}  ￥{item.expense.toFixed(2)} / ￥{item.budgetAmount.toFixed(2)}
+                        </Text>
+                        <Text
+                          style={[
+                            styles.historyRatio,
+                            { color: budgetBarColor(item.achievementRatio) },
+                          ]}
+                        >
+                          达成率 {Math.round(item.achievementRatio * 100)}%
+                        </Text>
+                      </>
+                    )}
+                  </View>
+                ))
+              )}
+            </View>
+          )}
         </View>
       )}
       
@@ -329,11 +439,70 @@ const styles = StyleSheet.create({
     shadowRadius: 8,
     elevation: 3,
   },
+  budgetCardHeader: {
+    flexDirection: 'row',
+    alignItems: 'baseline',
+  },
   budgetCardTitle: {
     fontSize: theme.typography.size.md,
     fontWeight: theme.typography.weight.medium,
     color: theme.colors.text.primary,
     marginBottom: theme.spacing.sm,
+  },
+  budgetSourceHint: {
+    fontSize: theme.typography.size.xs,
+    color: theme.colors.text.placeholder,
+    marginLeft: 4,
+  },
+  carriedInText: {
+    fontSize: theme.typography.size.xs,
+    color: theme.colors.text.placeholder,
+    marginTop: -theme.spacing.xs,
+    marginBottom: theme.spacing.sm,
+  },
+  budgetConfigHint: {
+    fontSize: theme.typography.size.xs,
+    color: theme.colors.text.placeholder,
+    lineHeight: 16,
+  },
+  historyToggle: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginTop: theme.spacing.sm,
+    paddingTop: theme.spacing.sm,
+    borderTopWidth: 1,
+    borderTopColor: theme.colors.border,
+  },
+  historyToggleText: {
+    fontSize: theme.typography.size.sm,
+    fontWeight: theme.typography.weight.medium,
+    color: theme.colors.text.secondary,
+  },
+  historyToggleIcon: {
+    fontSize: theme.typography.size.xs,
+    color: theme.colors.text.placeholder,
+  },
+  historySection: {
+    marginTop: theme.spacing.sm,
+  },
+  historyEmpty: {
+    fontSize: theme.typography.size.sm,
+    color: theme.colors.text.placeholder,
+  },
+  historyRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingVertical: 4,
+  },
+  historyText: {
+    fontSize: theme.typography.size.sm,
+    color: theme.colors.text.secondary,
+  },
+  historyRatio: {
+    fontSize: theme.typography.size.sm,
+    fontWeight: theme.typography.weight.medium,
   },
   budgetRow: {
     marginBottom: theme.spacing.sm,
