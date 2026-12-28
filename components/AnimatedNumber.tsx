@@ -1,11 +1,5 @@
-import React, { useEffect } from 'react';
-import { StyleProp, TextInput, TextStyle } from 'react-native';
-import Animated, {
-  Easing,
-  useAnimatedProps,
-  useSharedValue,
-  withTiming,
-} from 'react-native-reanimated';
+import React, { useEffect, useRef, useState } from 'react';
+import { StyleProp, Text, TextStyle } from 'react-native';
 
 type AnimatedNumberProps = {
   value: number;
@@ -16,22 +10,23 @@ type AnimatedNumberProps = {
   style?: StyleProp<TextStyle>;
 };
 
-// Reanimated 4 未从包入口导出具名 AnimatedTextInput，
-// 按官方推荐用 createAnimatedComponent 包装 TextInput 得到可动画组件；
-// 模块顶层只创建一次，避免每次渲染重建组件类型。
-type AnimatedNumberInputProps = React.ComponentProps<typeof TextInput> & {
-  animatedProps?: { text?: string };
-};
-const AnimatedTextInput = Animated.createAnimatedComponent(
-  TextInput
-) as unknown as React.ComponentType<AnimatedNumberInputProps>;
+// cubic ease-out，与 reanimated 的 Easing.out(Easing.cubic) 等价
+const easeOutCubic = (t: number) => 1 - Math.pow(1 - t, 3);
 
 /**
- * 数字滚动文本：value 变化时以 timing 动画平滑过渡到新值。
- * 动画与格式化（toFixed）都在 UI 线程完成：shared value 经 useAnimatedProps
- * 派生出 { text } 并经 animatedProps 下发到 TextInput 的原生 text prop，
- * 不再每帧回写 JS 线程的 React state。
- * precision 参与派生文本格式化，变化时重新派生（首帧值同样按 precision 格式化）。
+ * 数字滚动文本：value 变化时以 rAF 滚动平滑过渡到新值。
+ *
+ * 实现说明（issue #41，#35 的回归）：
+ * 原实现用 createAnimatedComponent(TextInput) + useAnimatedProps 在 UI 线程写
+ * 原生 text。reanimated 4.3.0 中 PropsFilter 每次 React 渲染都会把
+ * animatedProps 的首帧值（initial）作为常规 text prop 重发，叠加动画结束后
+ * FORCE_REACT_RENDER_FOR_SETTLED_ANIMATIONS 的 GC setState 重渲染，任何无关
+ * 重渲染（如账单列表滚动）都会把原生文本重置为首帧值（首帧时数据未到达则
+ * 为空），而 worklet 不会重跑（依赖仅 precision），数值永久消失，直到下次
+ * value 变化。
+ * 按工单方向 3 降级为普通 Text + JS rAF 滚动：渲染文本是当前显示值的纯
+ * 函数，任何重渲染都自然显示正确数值，不存在 React 提交与 UI 线程直写的
+ * 双写者竞争。数字仅两位小数、组件只有两个，每帧一次 setState 开销可忽略。
  */
 const AnimatedNumber: React.FC<AnimatedNumberProps> = ({
   value,
@@ -39,31 +34,50 @@ const AnimatedNumber: React.FC<AnimatedNumberProps> = ({
   duration = 500,
   precision = 2,
 }) => {
-  const animated = useSharedValue(value);
-  const animatedProps = useAnimatedProps(
-    () => ({ text: animated.value.toFixed(precision) }),
-    [precision]
+  const [displayValue, setDisplayValue] = useState(value);
+  // 当前显示值（ref）：动画中途 value 变化时作为新动画起点，避免闭包陈旧
+  const displayRef = useRef(value);
+  const rafRef = useRef<ReturnType<typeof requestAnimationFrame> | null>(
+    null
   );
 
   useEffect(() => {
-    if (duration <= 0) {
-      animated.value = value;
+    const from = displayRef.current;
+    const to = value;
+    if (rafRef.current !== null) {
+      cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
+    }
+    if (duration <= 0 || from === to) {
+      displayRef.current = to;
+      setDisplayValue(to);
       return;
     }
-    animated.value = withTiming(value, {
-      duration,
-      easing: Easing.out(Easing.cubic),
-    });
-  }, [value, duration, animated]);
+    let start: number | null = null;
+    const tick = (ts: number) => {
+      if (start === null) start = ts;
+      const t = Math.min(1, (ts - start) / duration);
+      const v = from + (to - from) * easeOutCubic(t);
+      displayRef.current = v;
+      setDisplayValue(v);
+      if (t < 1) {
+        rafRef.current = requestAnimationFrame(tick);
+      } else {
+        rafRef.current = null;
+        displayRef.current = to;
+        setDisplayValue(to);
+      }
+    };
+    rafRef.current = requestAnimationFrame(tick);
+    return () => {
+      if (rafRef.current !== null) {
+        cancelAnimationFrame(rafRef.current);
+        rafRef.current = null;
+      }
+    };
+  }, [value, duration]);
 
-  return (
-    <AnimatedTextInput
-      style={style}
-      editable={false}
-      pointerEvents="none"
-      animatedProps={animatedProps}
-    />
-  );
+  return <Text style={style}>{displayValue.toFixed(precision)}</Text>;
 };
 
 export default React.memo(AnimatedNumber);

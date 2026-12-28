@@ -3,16 +3,12 @@ import TestRenderer, { act } from 'react-test-renderer';
 
 import AnimatedNumber from '../components/AnimatedNumber';
 
-jest.mock('react-native-reanimated', () => require('react-native-reanimated/mock'));
-
 const style = { fontSize: 20, fontWeight: 'bold' as const };
 
 /**
- * 从渲染树中提取显示文本：
- * 实现改为 AnimatedTextInput + useAnimatedProps 后，mock 环境下
- * createAnimatedComponent 为恒等函数、useAnimatedProps 直接返回回调结果，
- * 渲染出的 TextInput 节点上文本位于 props.animatedProps.text；
- * 同时兼容直接下发的 props.text / props.value 与普通 children 文本。
+ * 从渲染树中提取显示文本。
+ * 降级为普通 Text + JS rAF 滚动后（issue #41），文本位于 Text 节点的
+ * children；渲染文本是当前显示值的纯函数，重渲染不改变其正确性。
  */
 function extractText(node: any): string {
   if (node == null) return '';
@@ -22,25 +18,11 @@ function extractText(node: any): string {
   if (Array.isArray(node)) {
     return node.map(extractText).join('');
   }
-  const animatedProps = node.props?.animatedProps;
-  const animatedText = Array.isArray(animatedProps)
-    ? animatedProps
-        .map((item: any) => item?.text)
-        .filter((item: any) => typeof item === 'string')
-        .join('')
-    : animatedProps?.text;
-  if (typeof animatedText === 'string') {
-    return animatedText;
-  }
-  const propText = node.props?.value ?? node.props?.text;
-  if (typeof propText === 'string') {
-    return propText;
-  }
-  if (propText && typeof propText === 'object' && typeof propText.value === 'string') {
-    return propText.value;
-  }
   return extractText(node.children);
 }
+
+/** 等待真定时器 rAF 动画收敛（duration 500ms，留 200ms 余量） */
+const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
 describe('AnimatedNumber', () => {
   it('初始渲染：value=1234.5、precision 默认 2 → 渲染文本为 1234.50', async () => {
@@ -54,7 +36,7 @@ describe('AnimatedNumber', () => {
     await act(async () => { renderer.unmount(); });
   });
 
-  it('value 变化：重渲染不抛错且渲染文本更新', async () => {
+  it('value 变化：从旧值滚动过渡，动画结束后收敛到新值', async () => {
     let renderer!: TestRenderer.ReactTestRenderer;
     await act(async () => {
       renderer = TestRenderer.create(<AnimatedNumber value={100} style={style} />);
@@ -64,25 +46,72 @@ describe('AnimatedNumber', () => {
     await act(async () => {
       renderer.update(<AnimatedNumber value={250.5} style={style} />);
     });
+    await act(async () => { await sleep(700); });
     expect(extractText(renderer.toJSON())).toBe('250.50');
 
     await act(async () => { renderer.unmount(); });
   });
 
-  it('duration=0：直接赋值路径不抛错且渲染正常', async () => {
+  it('回归（#41）：动画收敛后的无关重渲染，数值保持显示不消失', async () => {
+    let renderer!: TestRenderer.ReactTestRenderer;
+    await act(async () => {
+      renderer = TestRenderer.create(<AnimatedNumber value={100} style={style} />);
+    });
+    await act(async () => {
+      renderer.update(<AnimatedNumber value={250.5} style={style} />);
+    });
+    await act(async () => { await sleep(700); });
+    expect(extractText(renderer.toJSON())).toBe('250.50');
+
+    // 模拟滚动/刷新等无关重渲染（同 value、新 style 引用）
+    await act(async () => {
+      renderer.update(
+        <AnimatedNumber value={250.5} style={{ ...style }} />
+      );
+    });
+    expect(extractText(renderer.toJSON())).toBe('250.50');
+
+    await act(async () => { renderer.unmount(); });
+  });
+
+  it('动画进行中的重渲染：数值持续可见（无空白帧）', async () => {
+    let renderer!: TestRenderer.ReactTestRenderer;
+    await act(async () => {
+      renderer = TestRenderer.create(<AnimatedNumber value={100} style={style} />);
+    });
+    await act(async () => {
+      renderer.update(<AnimatedNumber value={250.5} style={style} />);
+    });
+    // 动画中途发生重渲染
+    await act(async () => { await sleep(50); });
+    const mid = extractText(renderer.toJSON());
+    expect(mid).toMatch(/^\d+\.\d{2}$/);
+    await act(async () => { await sleep(700); });
+    expect(extractText(renderer.toJSON())).toBe('250.50');
+
+    await act(async () => { renderer.unmount(); });
+  });
+
+  it('duration=0：直接跳变路径不抛错且渲染正常', async () => {
     let renderer!: TestRenderer.ReactTestRenderer;
     await act(async () => {
       renderer = TestRenderer.create(
         <AnimatedNumber value={7} duration={0} style={style} />
       );
     });
-
     expect(extractText(renderer.toJSON())).toBe('7.00');
+
+    await act(async () => {
+      renderer.update(
+        <AnimatedNumber value={9} duration={0} style={style} />
+      );
+    });
+    expect(extractText(renderer.toJSON())).toBe('9.00');
 
     await act(async () => { renderer.unmount(); });
   });
 
-  it('precision 变化：不抛错，初始文本按新精度更新', async () => {
+  it('precision 变化：不抛错，文本按新精度重新格式化', async () => {
     let renderer!: TestRenderer.ReactTestRenderer;
     await act(async () => {
       renderer = TestRenderer.create(
