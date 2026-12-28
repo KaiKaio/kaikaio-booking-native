@@ -1,4 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { isApiBusinessErrorCode } from '../request';
 import {
   getOfflineOpsKey,
   getUserPendingBills,
@@ -48,6 +49,7 @@ export interface OfflineSyncResult {
   syncedDelete: number[];
   syncedUpdate: number[];
   failed: string[];
+  tombstonedAdd: string[];
 }
 
 /**
@@ -579,6 +581,7 @@ export async function syncOfflineOps(
     syncedDelete: [],
     syncedUpdate: [],
     failed: [],
+    tombstonedAdd: [],
   };
 
   let ops: OfflineOp[] = [];
@@ -592,6 +595,17 @@ export async function syncOfflineOps(
     ops = ops.filter(opFilter);
   }
 
+  const handleAddTombstone = async (clientOpId: string) => {
+    await removeOfflineOp(account, clientOpId);
+    try {
+      await removePendingBill(account, clientOpId);
+    } catch (error) {
+      console.error('Failed to remove tombstoned pending bill', error);
+    }
+    result.tombstonedAdd.push(clientOpId);
+    console.warn(`Offline add hit tombstone (409), removed op: ${clientOpId}`);
+  };
+
   for (const op of ops) {
     try {
       await markOfflineOpStatus(account, op.clientOpId, 'pending');
@@ -600,7 +614,9 @@ export async function syncOfflineOps(
         try {
           const params = normalizeOfflineBillPayload(op.retryParams ?? op.payload);
           const res = await deps.addBill(params);
-          if (res && res.code === 200) {
+          if (res && res.code === 409) {
+            await handleAddTombstone(op.clientOpId);
+          } else if (res && res.code === 200) {
             await removeOfflineOp(account, op.clientOpId);
             try {
               await removePendingBill(account, op.clientOpId);
@@ -613,9 +629,13 @@ export async function syncOfflineOps(
             result.failed.push(op.clientOpId);
           }
         } catch (error) {
-          console.error('Offline add sync failed', op.clientOpId, error);
-          await markOfflineOpStatus(account, op.clientOpId, 'failed');
-          result.failed.push(op.clientOpId);
+          if (isApiBusinessErrorCode(error, 409)) {
+            await handleAddTombstone(op.clientOpId);
+          } else {
+            console.error('Offline add sync failed', op.clientOpId, error);
+            await markOfflineOpStatus(account, op.clientOpId, 'failed');
+            result.failed.push(op.clientOpId);
+          }
         }
         continue;
       }

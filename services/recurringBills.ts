@@ -65,7 +65,7 @@ export const getPendingConfirmsKey = (account: string) =>
 export interface PendingConfirmEntry {
   billId: string; // 周期账单配置 id
   dueDate: string; // 账期日 YYYY-MM-DD
-  status: 'pending' | 'confirmed' | 'skipped';
+  status: 'pending' | 'confirmed' | 'skipped' | 'tombstoned';
   updatedAt: number;
 }
 
@@ -215,7 +215,8 @@ export async function loadPendingConfirms(
         typeof entry.dueDate === 'string' &&
         (entry.status === 'pending' ||
           entry.status === 'confirmed' ||
-          entry.status === 'skipped') &&
+          entry.status === 'skipped' ||
+          entry.status === 'tombstoned') &&
         typeof entry.updatedAt === 'number'
     );
   } catch (error) {

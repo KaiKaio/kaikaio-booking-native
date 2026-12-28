@@ -16,6 +16,7 @@ import {
   updatePendingOpPayload,
 } from '../utils/offlineOpLog';
 import type { OfflineOp } from '../utils/offlineOpLog';
+import { ApiBusinessError } from '../request';
 import { enqueueQueued } from '../utils/pendingBillQueue';
 import { getUserPendingBills, saveUserPendingBills } from '../utils/storage';
 
@@ -323,6 +324,64 @@ describe('OfflineOpLog: syncOfflineOps', () => {
     expect(ops[0].status).toBe('failed');
     const bills = await getUserPendingBills(account);
     expect(bills[0].syncStatus).toBe('failed');
+  });
+
+  it('add 抛出 409 业务错误时清除 op 与 pending bill 并记入 tombstonedAdd', async () => {
+    const account = 'sync_add_409_throw';
+    const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    await saveUserPendingBills(account, [
+      {
+        id: -1,
+        localId: 'local_409_throw',
+        syncStatus: 'failed',
+        retryParams: {
+          amount: 12,
+          client_local_id: 'local_409_throw',
+        },
+      },
+    ]);
+    const res = await syncOfflineOps(account, {
+      addBill: jest.fn(async () => {
+        throw new ApiBusinessError(409, '账单已删除，不能重新创建');
+      }),
+      updateBill: jest.fn(),
+      deleteBill: jest.fn(),
+    });
+
+    expect(res.syncedAdd).toEqual([]);
+    expect(res.failed).toEqual([]);
+    expect(res.tombstonedAdd).toEqual(['local_409_throw']);
+    expect(await getPendingOps(account)).toEqual([]);
+    expect(await getUserPendingBills(account)).toEqual([]);
+    warnSpy.mockRestore();
+  });
+
+  it('add 返回 409 对象时清除 op 与 pending bill 并记入 tombstonedAdd', async () => {
+    const account = 'sync_add_409_res';
+    const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    await saveUserPendingBills(account, [
+      {
+        id: -1,
+        localId: 'local_409_res',
+        syncStatus: 'failed',
+        retryParams: {
+          amount: 12,
+          client_local_id: 'local_409_res',
+        },
+      },
+    ]);
+    const res = await syncOfflineOps(account, {
+      addBill: jest.fn(async () => ({ code: 409, msg: '账单已删除，不能重新创建' })),
+      updateBill: jest.fn(),
+      deleteBill: jest.fn(),
+    });
+
+    expect(res.syncedAdd).toEqual([]);
+    expect(res.failed).toEqual([]);
+    expect(res.tombstonedAdd).toEqual(['local_409_res']);
+    expect(await getPendingOps(account)).toEqual([]);
+    expect(await getUserPendingBills(account)).toEqual([]);
+    warnSpy.mockRestore();
   });
 
   it('delete 404/不存在视为幂等成功并删除 op', async () => {

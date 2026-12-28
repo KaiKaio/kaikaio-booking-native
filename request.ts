@@ -58,6 +58,25 @@ export class ApiBusinessError extends Error {
   }
 }
 
+/** 从任意抛错中取业务码：优先 ApiBusinessError 实例，兼容跨模块/测试 mock 的同形对象 */
+export function getApiBusinessErrorCode(error: unknown): number | null {
+  if (error instanceof ApiBusinessError) return error.code;
+  // 兼容跨模块实例/测试 mock：按 name + code 识别业务错误
+  if (
+    error &&
+    typeof error === 'object' &&
+    (error as any).name === 'ApiBusinessError' &&
+    typeof (error as any).code === 'number'
+  ) {
+    return (error as any).code;
+  }
+  return null;
+}
+
+export function isApiBusinessErrorCode(error: unknown, code: number): boolean {
+  return getApiBusinessErrorCode(error) === code;
+}
+
 function assertBusinessCode(data: any, raw?: boolean): void {
   if (raw === true) return;
   // code: 0 来自 4000 远程透传接口（login/logout/register 等），与 200 同为成功码

@@ -17,6 +17,7 @@ import {
   type SubItem,
 } from '../components/BillGroupItem';
 import { addBill, moveBillToBook } from '../services/bill';
+import { getApiBusinessErrorCode } from '../request';
 import type { Book } from '../services/books';
 import { useBook } from '../context/BookContext';
 import { navigate } from '../utils/navigationRef';
@@ -313,6 +314,14 @@ const List = () => {
     };
   }, [highlightedLocalId, flatRows]);
 
+  const handleAddTombstone = async (localId: string, account: string | null) => {
+    if (account) {
+      await cancelLocalAdd(account, localId);
+    }
+    removeDataItems(item => item.localId === localId);
+    showToast('该账单已在其他设备删除，无法恢复');
+  };
+
   const handleBillSubmit = async (billData: BillData) => {
     // 防止重复提交
     if (isSubmitting) return;
@@ -536,6 +545,10 @@ const List = () => {
           if (loadingRef.current) {
             needsRefetchRef.current = true;
           }
+        } else if (res.code === 409) {
+          const account = await getActiveAccount();
+          await handleAddTombstone(localId, account);
+          return;
         } else {
           const account = await getActiveAccount();
           const cancelledNow = account ? await isCancelled(account, localId) : false;
@@ -548,10 +561,16 @@ const List = () => {
           }
         }
       } catch (error) {
+        const localId = localBill.localId!;
+        if (getApiBusinessErrorCode(error) === 409) {
+          const account = await getActiveAccount();
+          await handleAddTombstone(localId, account);
+          return;
+        }
         const account = await getActiveAccount();
-        const cancelledNow = account ? await isCancelled(account, localBill.localId!) : false;
+        const cancelledNow = account ? await isCancelled(account, localId) : false;
         if (cancelledNow) return;
-        await updateLocalBillStatus(localBill.localId!, 'failed');
+        await updateLocalBillStatus(localId, 'failed');
         showToast('账单保存失败,点击可重试');
         
         if (loadingRef.current) {

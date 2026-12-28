@@ -165,6 +165,12 @@ export const usePendingBillQueue = ({
       removeDataItems(item => deletedIds.has(item.id));
     }
 
+    if (result.tombstonedAdd.length > 0) {
+      const tombstonedSet = new Set(result.tombstonedAdd);
+      removeDataItems(item => !!item.localId && tombstonedSet.has(item.localId));
+      showToast('该账单已在其他设备删除，无法恢复');
+    }
+
     if (result.failed.length > 0) {
       const failedSet = new Set(result.failed);
       setData(prevData => prevData.map(group => {
@@ -181,7 +187,7 @@ export const usePendingBillQueue = ({
     }
 
     return { result, addDataByLocalId, updateDataById, retryParamsByLocalId };
-  }, [fetchBills, getCategoryIcon, loadingRef, needsRefetchRef, removeDataItems, runPostBillEffectsWithRetryParams, setData, upsertLocalDataItem]);
+  }, [fetchBills, getCategoryIcon, loadingRef, needsRefetchRef, removeDataItems, runPostBillEffectsWithRetryParams, setData, showToast, upsertLocalDataItem]);
 
   const handleRetrySync = useCallback(async (localId: string) => {
     const account = await getActiveAccount();
@@ -205,6 +211,8 @@ export const usePendingBillQueue = ({
 
     if (syncInfo.result.syncedAdd.includes(localId)) {
       showToast('同步成功');
+    } else if (syncInfo.result.tombstonedAdd.includes(localId)) {
+      showToast('该账单已在其他设备删除，无法恢复');
     } else if (syncInfo.result.failed.length > 0) {
       showToast('同步失败,请重试');
     }

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 import { addBill } from '../services/bill';
+import { getApiBusinessErrorCode } from '../request';
 import {
   PendingConfirmEntry,
   RecurringBill,
@@ -36,21 +37,40 @@ function advanceBill(bill: RecurringBill, dueDate: string): RecurringBill {
   };
 }
 
+export type RecurringGenerateOutcome = 'created' | 'queued' | 'tombstoned';
+
 /**
  * 生成一笔周期账单：优先调用 addBill；失败时写入离线待同步队列，
  * 由 List 页的重试逻辑后续补同步（复用现有 addBill 链路）。
  */
-async function generateBill(bill: RecurringBill, dueDate: string, account: string): Promise<void> {
+async function generateBill(
+  bill: RecurringBill,
+  dueDate: string,
+  account: string
+): Promise<RecurringGenerateOutcome> {
   const params = buildAddBillParams(bill, dueDate);
   const bookId = resolveRecurringBookId(bill);
   const localId = `recurring_${bill.id}_${bookId}_${dueDate}`;
 
   try {
     const res = await addBill({ ...params, client_local_id: localId });
-    if (res.code !== 200) {
-      throw new Error(res.msg || '周期账单生成失败');
+    if (res.code === 200) {
+      return 'created';
     }
+    if (res.code === 409) {
+      console.warn(
+        `Periodic bill tombstoned (409): billId=${bill.id}, dueDate=${dueDate}, localId=${localId}`
+      );
+      return 'tombstoned';
+    }
+    throw new Error(res.msg || '周期账单生成失败');
   } catch (error) {
+    if (getApiBusinessErrorCode(error) === 409) {
+      console.warn(
+        `Periodic bill tombstoned (409): billId=${bill.id}, dueDate=${dueDate}, localId=${localId}`
+      );
+      return 'tombstoned';
+    }
     console.error('Failed to generate recurring bill, enqueue for retry', error);
 
     const item = {
@@ -69,6 +89,7 @@ async function generateBill(bill: RecurringBill, dueDate: string, account: strin
       retryParams: { ...params, client_local_id: localId },
     };
     await enqueuePendingBill(account, item);
+    return 'queued';
   }
 }
 
@@ -128,8 +149,28 @@ export function useRecurringBillRunner() {
 
         for (const dueDate of dueDates) {
           if (nextBills[i].mode === 'silent') {
-            await generateBill(nextBills[i], dueDate, account);
-            silentCount += 1;
+            const outcome = await generateBill(nextBills[i], dueDate, account);
+            if (outcome === 'tombstoned') {
+              const billId = nextBills[i].id;
+              const entryIndex = pendingEntries.findIndex(
+                e => e.billId === billId && e.dueDate === dueDate
+              );
+              const entry: PendingConfirmEntry = {
+                billId,
+                dueDate,
+                status: 'tombstoned',
+                updatedAt: Date.now(),
+              };
+              if (entryIndex >= 0) {
+                pendingEntries[entryIndex] = entry;
+              } else {
+                pendingEntries.push(entry);
+              }
+              pendingEntryKeys.add(`${billId}|${dueDate}`);
+              confirmsChanged = true;
+            } else {
+              silentCount += 1;
+            }
             nextBills[i] = advanceBill(nextBills[i], dueDate);
             silentChanged = true;
           } else {
@@ -202,14 +243,14 @@ export function useRecurringBillRunner() {
     const entries: PendingConfirmEntry[] = storedEntries.map(e => ({ ...e }));
 
     for (const item of items) {
-      await generateBill(item.bill, item.dueDate, account);
+      const outcome = await generateBill(item.bill, item.dueDate, account);
       const index = entries.findIndex(
         e => e.billId === item.bill.id && e.dueDate === item.dueDate
       );
       const entry: PendingConfirmEntry = {
         billId: item.bill.id,
         dueDate: item.dueDate,
-        status: 'confirmed',
+        status: outcome === 'tombstoned' ? 'tombstoned' : 'confirmed',
         updatedAt: Date.now(),
       };
       if (index >= 0) {
