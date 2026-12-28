@@ -145,7 +145,7 @@ const BillRowItemComponent: React.FC<BillRowProps> = ({ row, isHighlighted }) =>
         row.isFirstItem && styles.rowCardGap,
         row.isFirstItem && styles.rowCardFirst,
         row.isGroupLastRow && styles.rowCardLast,
-        !row.isFirstItem && !row.isGroupLastRow && styles.rowCardClip,
+        (row.isGroupLastRow || !row.isFirstItem) && styles.rowCardClip,
       ]}
     >
       <BillItem

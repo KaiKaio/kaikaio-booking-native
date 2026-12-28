@@ -400,7 +400,7 @@ describe('BillRowMemo', () => {
     await act(async () => { renderer.unmount(); });
   });
 
-  it('组尾行带底部圆角且不裁剪', async () => {
+  it('组尾行带底部圆角且裁剪', async () => {
     const groupLastRow: BillRow = {
       kind: 'item',
       key: 'item:local_a',
@@ -419,7 +419,34 @@ describe('BillRowMemo', () => {
     const style = StyleSheet.flatten(findCardNode(renderer).props.style);
     expect(style.borderBottomLeftRadius).toBe(12);
     expect(style.borderBottomRightRadius).toBe(12);
-    expect(style.overflow).not.toBe('hidden');
+    expect(style.overflow).toBe('hidden');
+
+    await act(async () => { renderer.unmount(); });
+  });
+
+  it('单条分组（isFirstItem && isGroupLastRow）四角有圆角且裁剪', async () => {
+    const singleGroupRow: BillRow = {
+      kind: 'item',
+      key: 'item:local_a',
+      item: baseItem,
+      isFirstItem: true,
+      isLastItem: true,
+      isGroupLastRow: true,
+    };
+
+    let renderer!: TestRenderer.ReactTestRenderer;
+    await act(async () => {
+      renderer = TestRenderer.create(<BillRowItem row={singleGroupRow} />);
+    });
+    await flush();
+
+    const style = StyleSheet.flatten(findCardNode(renderer).props.style);
+    expect(style.borderTopLeftRadius).toBe(12);
+    expect(style.borderTopRightRadius).toBe(12);
+    expect(style.borderBottomLeftRadius).toBe(12);
+    expect(style.borderBottomRightRadius).toBe(12);
+    expect(style.overflow).toBe('hidden');
+    expect(style.marginTop).toBe(-12);
 
     await act(async () => { renderer.unmount(); });
   });
