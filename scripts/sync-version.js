@@ -44,3 +44,31 @@ if (fs.existsSync(iosProjectPath)) {
 } else {
   console.error('❌ ios/Kaikaio.xcodeproj/project.pbxproj not found');
 }
+
+// 3. Update app.json top-level version
+const appJsonPath = path.join(__dirname, '..', 'app.json');
+if (fs.existsSync(appJsonPath)) {
+  const appJson = JSON.parse(fs.readFileSync(appJsonPath, 'utf8'));
+  appJson.version = version;
+  fs.writeFileSync(appJsonPath, `${JSON.stringify(appJson, null, 2)}\n`, 'utf8');
+  console.log(`✅ Updated app.json version to ${version}`);
+} else {
+  console.warn('⚠️  app.json not found, skipped');
+}
+
+// 4. Update iOS Info.plist CFBundleShortVersionString
+const iosInfoPlistPath = path.join(__dirname, '..', 'ios', 'Kaikaio', 'Info.plist');
+if (fs.existsSync(iosInfoPlistPath)) {
+  let plistContent = fs.readFileSync(iosInfoPlistPath, 'utf8');
+  const shortVersionRegex = /(<key>CFBundleShortVersionString<\/key>\s*<string>)[^<]+(<\/string>)/;
+
+  if (shortVersionRegex.test(plistContent)) {
+    plistContent = plistContent.replace(shortVersionRegex, `$1${version}$2`);
+    fs.writeFileSync(iosInfoPlistPath, plistContent, 'utf8');
+    console.log(`✅ Updated iOS CFBundleShortVersionString to ${version}`);
+  } else {
+    console.warn('⚠️  Could not find CFBundleShortVersionString in ios/Kaikaio/Info.plist');
+  }
+} else {
+  console.warn('⚠️  ios/Kaikaio/Info.plist not found, skipped');
+}

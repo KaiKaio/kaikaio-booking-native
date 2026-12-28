@@ -21,7 +21,7 @@ const About = () => {
   const lastClickTime = useRef(0);
   const timerRef = useRef<NodeJS.Timeout | null>(null);
 
-  const version = Constants.expoConfig?.version || '0.5.0';
+  const version = Constants.expoConfig?.version || '未知';
   const serverOrigin = getBaseUrlOrNull();
 
   const handleVersionPress = () => {

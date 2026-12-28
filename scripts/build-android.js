@@ -72,6 +72,16 @@ function main() {
 
   const isWin = process.platform === 'win32';
 
+  const syncVersionResult = spawnSync('npm', ['run', 'sync-version'], {
+    stdio: 'inherit',
+    cwd: rootDir,
+    shell: isWin,
+  });
+  if (syncVersionResult.error || syncVersionResult.status !== 0) {
+    if (syncVersionResult.error) console.error(syncVersionResult.error);
+    process.exit(syncVersionResult.status || 1);
+  }
+
   const linkFontsResult = spawnSync('npm', ['run', 'link-fonts'], {
     stdio: 'inherit',
     cwd: rootDir,
