@@ -9,7 +9,8 @@ import { useCategory } from '../context/CategoryContext';
 import MonthSelector from '@/components/MonthSelector';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { theme } from '@/theme';
-import { getBillList, deleteBill, updateBill } from '../services/bill';
+import { fetchMonthBillsPaged, deleteBill, updateBill } from '../services/bill';
+import { computeSummaryFromGroups } from '@/utils/listSummary';
 import { useBook } from '../context/BookContext';
 import { DailyBill, BillDetail } from '../types/bill';
 import BillGroupItem, { DailyBillGroup, SubItem } from '@/components/BillGroupItem';
@@ -42,6 +43,14 @@ const CategoryDetails: React.FC<CategoryDetailsProps> = ({ navigation, route }) 
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const billFormRef = useRef<BillFormRef>(null);
+  const inflightAbortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    return () => {
+      inflightAbortRef.current?.abort();
+      inflightAbortRef.current = null;
+    };
+  }, []);
 
   const getCategoryItemMemo = React.useMemo(() => {
     return getCategoryItem(type_id);
@@ -94,6 +103,10 @@ const CategoryDetails: React.FC<CategoryDetailsProps> = ({ navigation, route }) 
   const fetchBills = useCallback(async () => {
     if (!currentMonth) return;
 
+    inflightAbortRef.current?.abort();
+    const controller = new AbortController();
+    inflightAbortRef.current = controller;
+
     setRefreshing(true);
 
     try {
@@ -103,28 +116,35 @@ const CategoryDetails: React.FC<CategoryDetailsProps> = ({ navigation, route }) 
       const start = `${currentMonth}-01 00:00:00`;
       const end = `${currentMonth}-${lastDay} 23:59:59`;
 
-      const res = await getBillList({
-        start,
-        end,
-        page: 1,
-        page_size: 1000,
-        orderBy: 'DESC',
-        type_id,
-        book_id: currentBookId,
-      });
+      const res = await fetchMonthBillsPaged(
+        {
+          start,
+          end,
+          orderBy: 'DESC',
+          type_id,
+          book_id: currentBookId,
+        },
+        controller.signal
+      );
 
-      if (res.code === 200) {
-        const transformedData = transformDailyBills(res.data.list);
-        setData(transformedData);
-        setSummary({
-          totalExpense: res.data.totalExpense,
-          totalIncome: res.data.totalIncome,
-        });
+      if (controller.signal.aborted || inflightAbortRef.current !== controller) {
+        return;
       }
+
+      const transformedData = transformDailyBills(res.list);
+      setData(transformedData);
+      setSummary(computeSummaryFromGroups(transformedData));
     } catch (error) {
+      const errorMessage = error instanceof Error ? error.message : '';
+      if (controller.signal.aborted || errorMessage === 'REQUEST_ABORTED') {
+        return;
+      }
       console.error('Fetch error:', error);
     } finally {
-      setRefreshing(false);
+      if (inflightAbortRef.current === controller) {
+        inflightAbortRef.current = null;
+        setRefreshing(false);
+      }
     }
   }, [currentMonth, type_id, transformDailyBills, currentBookId]);
 
