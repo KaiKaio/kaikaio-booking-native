@@ -10,6 +10,8 @@ import type { ReminderSettings } from './reminderSettings';
 // - 类型化 KV：(type, id) 为键，payload 透传 JSON
 // - 冲突解决：updatedAt 最后写入优先（LWW），客户端侧用本地 meta 记录每条配置的 updatedAt
 // - 删除：软删标记（deleted: true），多端同步后由本地移除
+// - 增量游标 since：服务端单调自增 rev（取上次响应 data.cursor）；
+//   serverTime（毫秒时间戳）已废弃，仅为兼容保留，禁止用作同步位点
 
 export type SyncConfigType = 'recurring_bill' | 'bill_template' | 'reminder_settings';
 
@@ -28,6 +30,8 @@ export interface SyncItem {
 }
 
 interface PullResponseData {
+  cursor?: number;
+  /** 已废弃，仅为兼容保留，禁止用作同步位点 */
   serverTime: number;
   items: SyncItem[];
 }
@@ -40,6 +44,8 @@ interface PushResultItem {
 }
 
 interface PushResponseData {
+  cursor?: number;
+  /** 已废弃，仅为兼容保留，禁止用作同步位点 */
   serverTime: number;
   results: PushResultItem[];
 }
@@ -112,10 +118,36 @@ export interface SyncTombstone {
   updatedAt: number;
 }
 
+/**
+ * 清洗本地同步游标：存量设备存储里可能存有旧版本写入的毫秒时间戳污染游标。
+ * 毫秒时间戳约为 1e12+ 量级，而服务端 rev 是小自增整数（不会超过 1e11），
+ * 无法区分时一律归零做全量拉取。
+ */
+export function sanitizeSyncSince(value: number): number {
+  if (!Number.isFinite(value) || value < 0) return 0;
+  if (value >= 1e11) return 0;
+  return value;
+}
+
+/**
+ * 推进同步游标（单调不回退）：仅当 candidate 为有限且大于 0 的数值时采纳。
+ */
+export function advanceSyncCursor(current: number, candidate?: number): number {
+  const next =
+    typeof candidate === 'number' && Number.isFinite(candidate) && candidate > 0
+      ? candidate
+      : 0;
+  return Math.max(current >= 0 ? current : 0, next);
+}
+
+/**
+ * 读取本地同步游标（服务端 rev）。
+ * 自愈逻辑：读到被旧版毫秒时间戳或非法值污染的游标时，sanitizeSyncSince 自动按 0（全量）处理。
+ */
 export async function loadSyncSince(account: string): Promise<number> {
   try {
     const raw = await AsyncStorage.getItem(getConfigSyncSinceKey(account));
-    return raw ? parseInt(raw, 10) || 0 : 0;
+    return sanitizeSyncSince(raw ? parseInt(raw, 10) || 0 : 0);
   } catch (error) {
     return 0;
   }

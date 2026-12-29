@@ -20,6 +20,7 @@ import {
 import {
   SyncItem,
   SyncMetaMap,
+  advanceSyncCursor,
   configDirtyBus,
   getSyncItemKey,
   getSyncDirtyVersion,
@@ -100,6 +101,7 @@ async function runSyncOnce(): Promise<{ ok: boolean; needResync: boolean }> {
   if (!token) return { ok: true, needResync: false };
 
   const sinceBeforePull = await loadSyncSince(account);
+  let cursor = sinceBeforePull;
   let meta = await loadSyncMeta(account);
 
   // 1. 拉取远端增量并落盘
@@ -109,7 +111,8 @@ async function runSyncOnce(): Promise<{ ok: boolean; needResync: boolean }> {
   if (pulled) {
     meta = await applyPulledItems(account, pulled.items || [], meta);
     await saveSyncMeta(account, meta);
-    await saveSyncSince(account, pulled.serverTime);
+    cursor = advanceSyncCursor(cursor, pulled.cursor);
+    await saveSyncSince(account, cursor);
   }
 
   // 2. 推送：有本地变更，或首次同步（把存量本地配置迁上云端）
@@ -203,18 +206,20 @@ async function runSyncOnce(): Promise<{ ok: boolean; needResync: boolean }> {
   if (!needResync) {
     await setSyncDirty(account, false);
   }
-  await saveSyncSince(account, pushed.serverTime);
+  cursor = advanceSyncCursor(cursor, pushed.cursor);
+  await saveSyncSince(account, cursor);
 
   // 存在被服务端拒绝（远端更新）的条目时，再拉一次让远端版本收敛到本地。
-  // 注意：必须从本次同步前的增量起点拉取——被拒条目的远端 updatedAt ≤ serverTime，
-  // 用 pushed.serverTime 作 since 永远拉不到，分歧无法收敛。
+  // 注意：被拒条目的远端版本行 rev 大于同步起点游标，故从 sinceBeforePull 重拉；
+  // 若用推进后的 cursor 作 since 会漏掉这些行，分歧无法收敛。
   const hasRejected = (pushed.results || []).some(result => !result.accepted);
   if (hasRejected) {
     const reconcile = await pullConfigs(sinceBeforePull || undefined);
     if (reconcile) {
       const reconciledMeta = await applyPulledItems(account, reconcile.items || [], meta);
       await saveSyncMeta(account, reconciledMeta);
-      await saveSyncSince(account, reconcile.serverTime);
+      cursor = advanceSyncCursor(cursor, reconcile.cursor);
+      await saveSyncSince(account, cursor);
     }
   }
 
