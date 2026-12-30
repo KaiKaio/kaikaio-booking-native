@@ -13,7 +13,7 @@ import {
   parseDateStr,
   resolveRecurringBookId,
   savePendingConfirms,
-  saveRecurringBills,
+  saveRecurringBillsMarkingChanged,
   todayStr,
 } from '../services/recurringBills';
 import { getActiveAccount } from '../utils/storage';
@@ -194,9 +194,9 @@ export function useRecurringBillRunner() {
       if (confirmsChanged) {
         await savePendingConfirms(account, pendingEntries);
       }
-      // 仅保存静默模式推进后的 bills
+      // 保存并标记变更（仅静默模式推进后的 bills）
       if (silentChanged) {
-        await saveRecurringBills(account, nextBills);
+        await saveRecurringBillsMarkingChanged(account, nextBills);
       }
 
       if (silentCount > 0) {
@@ -271,7 +271,7 @@ export function useRecurringBillRunner() {
       billsChanged = true;
     }
     if (billsChanged) {
-      await saveRecurringBills(account, bills);
+      await saveRecurringBillsMarkingChanged(account, bills);
     }
 
     // 清掉 pending 条目（confirmed/skipped 保留供审计）
@@ -324,7 +324,7 @@ export function useRecurringBillRunner() {
       billsChanged = true;
     }
     if (billsChanged) {
-      await saveRecurringBills(account, bills);
+      await saveRecurringBillsMarkingChanged(account, bills);
     }
   }, [pendingConfirms]);
 

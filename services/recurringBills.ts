@@ -199,6 +199,23 @@ export async function saveRecurringBills(
   await AsyncStorage.setItem(getRecurringBillsKey(account), JSON.stringify(bills));
 }
 
+/**
+ * 保存周期账单并标记配置变更（用于推进 nextDueDate 等配置内容变化）。
+ * 与 upsertRecurringBill 一致：落盘后逐条 markConfigChanged，
+ * 确保变更进入配置同步队列（dirty 置位 + configDirtyBus 通知）。
+ * 注意：useConfigSync.applyPulledItems 的落盘必须继续用裸 saveRecurringBills，
+ * 否则 pull 结果会回环触发推送。
+ */
+export async function saveRecurringBillsMarkingChanged(
+  account: string,
+  bills: RecurringBill[]
+): Promise<void> {
+  await saveRecurringBills(account, bills);
+  for (const bill of bills) {
+    await markConfigChanged(account, 'recurring_bill', bill.id);
+  }
+}
+
 export async function loadPendingConfirms(
   account: string
 ): Promise<PendingConfirmEntry[]> {
