@@ -35,7 +35,7 @@ import {
   BudgetListData,
   BudgetScope,
   deleteMonthlyBudget,
-  fetchBudgetList,
+  fetchMonthlyConfig,
   saveBudgetListCache,
   saveMonthlyBudget,
 } from '../services/budgets';
@@ -44,6 +44,11 @@ import { useBook } from '../context/BookContext';
 
 // 可选的提醒时点（小时）
 const REMINDER_HOURS = [18, 19, 20, 21, 22, 23];
+
+function getCurrentMonth(): string {
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+}
 
 const Personalization = () => {
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
@@ -86,7 +91,7 @@ const Personalization = () => {
       }
 
       // 预算配置（按当前账本读取，接口失败时不影响其他设置展示）
-      const list = await fetchBudgetList(currentBookId);
+      const list = await fetchMonthlyConfig(getCurrentMonth(), currentBookId);
       setBudgetList(list);
       if (list) {
         const currentAccount = await getActiveAccount();
@@ -199,8 +204,7 @@ const Personalization = () => {
       return;
     }
     setBudgetSaving(true);
-    const now = new Date();
-    const currentMonthStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+    const currentMonthStr = getCurrentMonth();
     const ok = await saveMonthlyBudget({
       month: currentMonthStr,
       scope: budgetScope,
@@ -214,7 +218,7 @@ const Personalization = () => {
       return;
     }
     setBudgetModalVisible(false);
-    const list = await fetchBudgetList(currentBookId);
+    const list = await fetchMonthlyConfig(getCurrentMonth(), currentBookId);
     setBudgetList(list);
     if (list) {
       const account = await getActiveAccount();
@@ -225,8 +229,7 @@ const Personalization = () => {
   // P3：删除预算
   const handleDeleteBudget = useCallback(async () => {
     setBudgetSaving(true);
-    const now = new Date();
-    const currentMonthStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+    const currentMonthStr = getCurrentMonth();
     const ok = await deleteMonthlyBudget({
       month: currentMonthStr,
       scope: budgetScope,
@@ -239,7 +242,7 @@ const Personalization = () => {
       return;
     }
     setBudgetModalVisible(false);
-    const list = await fetchBudgetList(currentBookId);
+    const list = await fetchMonthlyConfig(getCurrentMonth(), currentBookId);
     setBudgetList(list);
     if (list) {
       const account = await getActiveAccount();
