@@ -90,7 +90,22 @@ const REFRESH_TIMEOUT = 10000;
 let isRefreshing = false;
 let refreshPromise: Promise<'ok' | 'auth_failed' | 'network_failed'> | null = null;
 
-async function refreshAccessToken(): Promise<'ok' | 'auth_failed' | 'network_failed'> {
+function extractRefreshTokens(data: any): { accessToken: string | null; newRefreshToken: string | null } {
+  const pickFirstNonEmpty = (...candidates: unknown[]): string | null => {
+    for (const value of candidates) {
+      if (typeof value === 'string' && value.trim().length > 0) {
+        return value.trim();
+      }
+    }
+    return null;
+  };
+  return {
+    accessToken: pickFirstNonEmpty(data?.accessToken, data?.token, data?.data?.accessToken),
+    newRefreshToken: pickFirstNonEmpty(data?.refreshToken, data?.data?.refreshToken),
+  };
+}
+
+export async function refreshAccessToken(): Promise<'ok' | 'auth_failed' | 'network_failed'> {
   if (isRefreshing && refreshPromise) {
     return refreshPromise;
   }
@@ -145,11 +160,22 @@ async function refreshAccessToken(): Promise<'ok' | 'auth_failed' | 'network_fai
         return 'network_failed';
       }
 
-      if (!data?.accessToken) {
-        return 'auth_failed';
+      if (typeof data?.code === 'number' && data.code !== 200 && data.code !== 0) {
+        if (data.code === 401 || data.code === 403) {
+          console.log('刷新 token 业务认证失败:', data.code);
+          return 'auth_failed';
+        }
+        console.warn('刷新 token 业务失败:', data.code, data?.msg);
+        return 'network_failed';
       }
 
-      await setAuthTokenPair(data.accessToken, data.refreshToken || null);
+      const { accessToken, newRefreshToken } = extractRefreshTokens(data);
+      if (!accessToken) {
+        console.warn('刷新 token 响应缺少 accessToken');
+        return 'network_failed';
+      }
+
+      await setAuthTokenPair(accessToken, newRefreshToken || refreshToken);
       console.log('token 刷新成功');
       return 'ok';
     } finally {
