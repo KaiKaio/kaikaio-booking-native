@@ -127,6 +127,8 @@ jest.mock('expo-modules-core', () => ({
   requireNativeModule: jest.fn(),
   requireOptionalNativeModule: jest.fn(),
   requireNativeViewManager: jest.fn(),
+  // expo-file-system legacy shim 继承 NativeModule，缺了会导致 Super expression 报错
+  NativeModule: class NativeModule {},
   EventEmitter: jest.fn(() => ({
     addListener: jest.fn(),
     removeListener: jest.fn(),

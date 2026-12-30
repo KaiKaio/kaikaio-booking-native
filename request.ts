@@ -197,8 +197,9 @@ export default async function request(url: string, options: any = {}) {
 
   const token = await getAuthToken();
 
+  const isFormData = options.body instanceof FormData;
   const defaultHeaders = {
-    'Content-Type': 'application/json',
+    ...(isFormData ? {} : { 'Content-Type': 'application/json' }),
     ...(token && !options.noAuth ? { Authorization: token } : {}),
     ...(options.headers || {}),
   };
@@ -244,7 +245,7 @@ export default async function request(url: string, options: any = {}) {
 
           // 重试构建 - 请求头
           const retryHeaders = {
-            'Content-Type': 'application/json',
+            ...(isFormData ? {} : { 'Content-Type': 'application/json' }),
             ...(newToken && !options.noAuth ? { Authorization: newToken } : {}),
             ...(options.headers || {}),
           };

@@ -134,3 +134,16 @@ export interface TrashListResponse {
   msg?: string;
   data: TrashListResponseData | null;
 }
+
+// ===== 账单 CSV 导入 / 导出（issue #55） =====
+export type TransferField = 'type_name' | 'amount' | 'pay_type' | 'date' | 'remark';
+export type TransferMapping = Partial<Record<TransferField, string>>;
+export type ImportStrategy = 'allow' | 'skip' | 'overwrite';
+export interface ImportPreviewSample { row: number; type_name: string; amount: number; pay_type: number; date: string; remark: string; }
+export interface ImportRowError { row: number; reasons: string[]; raw: Record<string, any>; }
+export interface ImportPreviewData { headers: string[]; mapping: TransferMapping; unmappedHeaders: string[]; total: number; valid: number; invalid: number; sample: ImportPreviewSample[]; errors: ImportRowError[]; errorCount?: number; }
+export interface ImportResultData { total: number; imported: number; invalid: number; skipped: number; updated: number; strategy: ImportStrategy; book_id: number; mapping: TransferMapping; errors: ImportRowError[]; conflicts: ImportRowError[]; }
+export type ExportFormat = 'csv' | 'xlsx';
+export interface ExportBillsParams { format: ExportFormat; start?: string; end?: string; book_id?: number; type_id?: number; }
+export interface ExportBillsResult { uri: string; filename: string; mimeType: string; count: number | null; }
+export interface PickedCsvFile { uri: string; name: string; type?: string; }

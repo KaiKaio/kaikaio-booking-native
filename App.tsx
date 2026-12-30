@@ -15,6 +15,7 @@ import RecurringBills from './pages/RecurringBills';
 import Sessions from './pages/Sessions';
 import Books from './pages/Books';
 import Trash from './pages/Trash';
+import BillTransfer from './pages/BillTransfer';
 import { NavigationContainer } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -165,6 +166,14 @@ function App() {
               <Stack.Screen
                 name="Trash"
                 component={Trash}
+                options={{
+                  headerShown: false,
+                  animation: 'slide_from_right',
+                }}
+              />
+              <Stack.Screen
+                name="BillTransfer"
+                component={BillTransfer}
                 options={{
                   headerShown: false,
                   animation: 'slide_from_right',
