@@ -31,11 +31,9 @@ import {
   mergeSyncItems,
   pickReminderSettingsItem,
   pullConfigs,
-  pushConfigs,
+  runPushBatches,
   saveSyncMeta,
   saveSyncSince,
-  saveTombstones,
-  setSyncDirty,
 } from '../services/configSync';
 import { traceAsync } from '../utils/perfTracing';
 
@@ -169,50 +167,17 @@ async function runSyncOnce(): Promise<{ ok: boolean; needResync: boolean }> {
     });
   }
 
-  const pushed = await traceAsync('config.sync.push', 'push configs', () => pushConfigs(items));
-  if (!pushed) return { ok: false, needResync: false }; // 推送失败保留脏标记，等待下次触发重试
-
-  for (const result of pushed.results || []) {
-    if (result.accepted) {
-      meta[getSyncItemKey(result.type, result.id)] = result.updatedAt;
-    }
-  }
-  await saveSyncMeta(account, meta);
-
-  // tombstones 只移除本次 push 中已 accepted 的删除条目，
-  // 保留被拒绝的（下次重试）以及 push 期间新产生的墓碑。
-  const acceptedDeletedKeys = new Set<string>();
-  for (const result of pushed.results || []) {
-    if (!result.accepted) continue;
-    const pushedItem = items.find(
-      item => item.type === result.type && item.id === result.id
-    );
-    if (pushedItem?.deleted) {
-      acceptedDeletedKeys.add(getSyncItemKey(result.type, result.id));
-    }
-  }
-  const currentTombstones = await loadTombstones(account);
-  await saveTombstones(
-    account,
-    currentTombstones.filter(
-      tombstone => !acceptedDeletedKeys.has(getSyncItemKey(tombstone.type, tombstone.id))
-    )
+  const pushRun = await traceAsync('config.sync.push', 'push configs (batched)', () =>
+    runPushBatches({ account, items, meta, versionBefore, cursorBefore: cursor })
   );
-
-  // 版本未变说明本次 push 覆盖了全部本地变更；版本变化说明 push 期间又有新变更，
-  // 必须保留 dirty，由外层立即补推。
-  const versionAfter = await getSyncDirtyVersion(account);
-  const needResync = versionAfter !== versionBefore;
-  if (!needResync) {
-    await setSyncDirty(account, false);
-  }
-  cursor = advanceSyncCursor(cursor, pushed.cursor);
-  await saveSyncSince(account, cursor);
+  if (!pushRun.ok) return { ok: false, needResync: false }; // 推送失败保留脏标记，等待下次触发重试
+  meta = pushRun.meta;
+  cursor = pushRun.cursor; // runPushBatches 内部已 saveSyncSince，这里只同步本地变量
 
   // 存在被服务端拒绝（远端更新）的条目时，再拉一次让远端版本收敛到本地。
   // 注意：被拒条目的远端版本行 rev 大于同步起点游标，故从 sinceBeforePull 重拉；
   // 若用推进后的 cursor 作 since 会漏掉这些行，分歧无法收敛。
-  const hasRejected = (pushed.results || []).some(result => !result.accepted);
+  const hasRejected = pushRun.results.some(result => !result.accepted);
   if (hasRejected) {
     const reconcile = await pullConfigs(sinceBeforePull || undefined);
     if (reconcile) {
@@ -223,7 +188,7 @@ async function runSyncOnce(): Promise<{ ok: boolean; needResync: boolean }> {
     }
   }
 
-  return { ok: pulled !== null, needResync };
+  return { ok: pulled !== null, needResync: pushRun.needResync };
 }
 
 /**

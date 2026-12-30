@@ -21,6 +21,9 @@ export const SYNC_CONFIG_TYPES: SyncConfigType[] = [
   'reminder_settings',
 ];
 
+// 单批推送条数上限。服务端 src/controller/sync.ts MAX_PUSH_ITEMS = 100，留余量。
+export const PUSH_BATCH_SIZE = 80;
+
 export interface SyncItem {
   type: SyncConfigType;
   id: string;
@@ -36,7 +39,7 @@ interface PullResponseData {
   items: SyncItem[];
 }
 
-interface PushResultItem {
+export interface PushResultItem {
   type: SyncConfigType;
   id: string;
   accepted: boolean;
@@ -75,7 +78,7 @@ export async function pullConfigs(since?: number): Promise<PullResponseData | nu
 }
 
 export async function pushConfigs(items: SyncItem[]): Promise<PushResponseData | null> {
-  if (items.length === 0) return null;
+  if (items.length === 0) return { serverTime: 0, results: [] };
   try {
     const res: SyncResponse<PushResponseData> = await request('/api/sync/push', {
       method: 'POST',
@@ -89,6 +92,23 @@ export async function pushConfigs(items: SyncItem[]): Promise<PushResponseData |
     console.error('pushConfigs failed', error);
     return null;
   }
+}
+
+/**
+ * 将待推送条目按固定大小切分（保持原顺序）。
+ * size 为 undefined / 非有限 / ≤0 时回退 PUSH_BATCH_SIZE；空数组返回 []。
+ */
+export function chunkSyncItems(items: SyncItem[], size?: number): SyncItem[][] {
+  const resolved =
+    typeof size === 'number' && Number.isFinite(size) && size > 0
+      ? Math.floor(size)
+      : PUSH_BATCH_SIZE;
+  const batchSize = resolved > 0 ? resolved : PUSH_BATCH_SIZE;
+  const batches: SyncItem[][] = [];
+  for (let i = 0; i < items.length; i += batchSize) {
+    batches.push(items.slice(i, i + batchSize));
+  }
+  return batches;
 }
 
 // ===== 本地同步状态（key 带 account 前缀） =====
@@ -220,6 +240,110 @@ export async function bumpSyncDirtyVersion(account: string): Promise<number> {
   const next = current + 1;
   await AsyncStorage.setItem(getConfigSyncDirtyVersionKey(account), String(next));
   return next;
+}
+
+// ===== 分批推送编排 =====
+
+export interface PushBatchRunOptions {
+  account: string;
+  items: SyncItem[];
+  meta: SyncMetaMap; // 推送开始的 meta 快照（函数内部拷贝，不得 mutate 入参对象）
+  versionBefore: number; // push 前 getSyncDirtyVersion 的值
+  cursorBefore: number; // 当前同步游标
+}
+
+export interface PushBatchRunResult {
+  ok: boolean; // 所有批次成功，或空 items 无需推送
+  results: PushResultItem[]; // 成功批次的 results 按推送顺序聚合（含 accepted:false 项）
+  cursor: number; // advanceSyncCursor 单调推进后的最终游标
+  needResync: boolean; // push 期间本地版本变化，需立即补推
+  meta: SyncMetaMap; // 已合并全部 accepted 条目的 meta
+}
+
+/**
+ * 串行分批推送待同步条目：每批成功后立即持久化 meta、清理本批 accepted 的墓碑并推进游标。
+ * 任一批失败则停止（保留 dirty，不回滚已成功批次，LWW 幂等重试自然收敛）；
+ * push 期间本地版本变化则停止剩余批次并标记 needResync。
+ */
+export async function runPushBatches(opts: PushBatchRunOptions): Promise<PushBatchRunResult> {
+  const nextMeta: SyncMetaMap = { ...opts.meta };
+  let cursor = opts.cursorBefore;
+  const results: PushResultItem[] = [];
+  try {
+    const batches = chunkSyncItems(opts.items);
+    // 空 items 视为无需推送的成功（零请求，不动 dirty/游标存储）
+    if (batches.length === 0) {
+      return { ok: true, results: [], cursor, needResync: false, meta: nextMeta };
+    }
+
+    for (let i = 0; i < batches.length; i++) {
+      const batch = batches[i];
+      const batchIndex = i + 1;
+      const resp = await pushConfigs(batch);
+      if (resp === null) {
+        console.warn(
+          `[configSync] push batch ${batchIndex}/${batches.length} failed (size=${batch.length})，保留 dirty 待重试`
+        );
+        return { ok: false, results, cursor, needResync: false, meta: nextMeta };
+      }
+
+      // 本批中为删除项的键集合；仅清理本批 accepted 的墓碑
+      const batchDeletedKeys = new Set(
+        batch.filter(b => b.deleted).map(b => getSyncItemKey(b.type, b.id))
+      );
+      const batchResults = resp.results || [];
+      for (const result of batchResults) {
+        if (result.accepted) {
+          nextMeta[getSyncItemKey(result.type, result.id)] = result.updatedAt;
+        }
+      }
+      // 每批持久化一次，防中途进程被杀丢失进度
+      await saveSyncMeta(opts.account, nextMeta);
+
+      // tombstones 只移除本批 push 中已 accepted 的删除条目，
+      // 保留被拒绝的（下次重试）以及 push 期间新产生的墓碑。
+      const acceptedDeletedKeys = new Set<string>();
+      for (const result of batchResults) {
+        if (!result.accepted) continue;
+        const key = getSyncItemKey(result.type, result.id);
+        if (batchDeletedKeys.has(key)) {
+          acceptedDeletedKeys.add(key);
+        }
+      }
+      if (acceptedDeletedKeys.size > 0) {
+        const currentTombstones = await loadTombstones(opts.account);
+        const remainingTombstones = currentTombstones.filter(
+          tombstone => !acceptedDeletedKeys.has(getSyncItemKey(tombstone.type, tombstone.id))
+        );
+        if (remainingTombstones.length !== currentTombstones.length) {
+          await saveTombstones(opts.account, remainingTombstones);
+        }
+      }
+
+      results.push(...batchResults);
+      cursor = advanceSyncCursor(cursor, resp.cursor);
+
+      // 版本变化说明 push 期间又有新变更（markConfigChanged 已置脏），
+      // 停止剩余批次并保留 dirty，由外层立即补推。
+      if ((await getSyncDirtyVersion(opts.account)) !== opts.versionBefore) {
+        await saveSyncSince(opts.account, cursor);
+        return { ok: true, results, cursor, needResync: true, meta: nextMeta };
+      }
+    }
+
+    await saveSyncSince(opts.account, cursor);
+    // 版本未变说明本次 push 覆盖了全部本地变更；版本变化说明 push 期间又有新变更，
+    // 必须保留 dirty，由外层立即补推。
+    const versionAfter = await getSyncDirtyVersion(opts.account);
+    const needResync = versionAfter !== opts.versionBefore;
+    if (!needResync) {
+      await setSyncDirty(opts.account, false);
+    }
+    return { ok: true, results, cursor, needResync, meta: nextMeta };
+  } catch (error) {
+    console.error('[configSync] runPushBatches error', error);
+    return { ok: false, results, cursor, needResync: false, meta: nextMeta };
+  }
 }
 
 // ===== 变更总线：配置发生变更时通知同步 Hook =====
