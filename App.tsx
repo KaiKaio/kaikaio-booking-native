@@ -17,6 +17,7 @@ import Books from './pages/Books';
 import Trash from './pages/Trash';
 import BillTransfer from './pages/BillTransfer';
 import BackupRestore from './pages/BackupRestore';
+import Notes from './pages/Notes';
 import { NavigationContainer } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -188,6 +189,7 @@ function App() {
                   animation: 'slide_from_right',
                 }}
               />
+              <Stack.Screen name="Notes" component={Notes} options={{ headerShown: false, animation: 'slide_from_right' }} />
             </Stack.Navigator>
             </NavigationContainer>
             </BookProvider>
