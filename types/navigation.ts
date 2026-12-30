@@ -27,5 +27,6 @@ export type RootStackParamList = {
   Books: undefined;
   Trash: undefined;
   BillTransfer: undefined;
+  BackupRestore: undefined;
   // 若有其他路由，可在此添加
 };

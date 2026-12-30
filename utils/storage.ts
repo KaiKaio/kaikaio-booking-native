@@ -285,3 +285,13 @@ export async function setAutoBillNotificationEnabled(
 ): Promise<void> {
   await AsyncStorage.setItem(getAutoBillNotificationKey(account), String(value));
 }
+
+export async function clearAllBudgetCaches(): Promise<void> {
+  const allKeys = await AsyncStorage.getAllKeys();
+  const keys = allKeys.filter(key =>
+    key.startsWith('budget_list_cache_user') || key.startsWith('budget_progress_cache_user')
+  );
+  if (keys.length > 0) {
+    await AsyncStorage.multiRemove(keys);
+  }
+}

@@ -436,6 +436,20 @@ const Account = () => {
             <Icon name="chevron-right" size={24} color={theme.colors.text.placeholder} />
           </View>
         </TouchableOpacity>
+
+        {/* 全量数据备份与恢复 */}
+        <TouchableOpacity
+          style={styles.infoRow}
+          onPress={() => navigation.navigate('BackupRestore')}
+        >
+          <View style={styles.infoLeft}>
+            <Icon name="backup" size={24} color={theme.colors.primary} />
+            <Text style={styles.infoLabel}>数据备份与恢复</Text>
+          </View>
+          <View style={styles.infoRight}>
+            <Icon name="chevron-right" size={24} color={theme.colors.text.placeholder} />
+          </View>
+        </TouchableOpacity>
       </View>
 
       {/* P3：记账习惯激励（连记天数轻展示） */}
