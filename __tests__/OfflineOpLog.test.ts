@@ -1,12 +1,14 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
   applyDeleteFilter,
+  cancelAndCleanupCancelledAddTombstones,
   cancelLocalAdd,
   enqueueDeleteOp,
   enqueueUpdateOp,
   getPendingDeletes,
   getPendingOps,
   isCancelled,
+  isCancelledAddTombstone,
   isDeleteIdempotentSuccess,
   legacyBillToAddOp,
   loadOfflineOps,
@@ -17,7 +19,8 @@ import {
 } from '../utils/offlineOpLog';
 import type { OfflineOp } from '../utils/offlineOpLog';
 import { ApiBusinessError } from '../request';
-import { enqueueQueued } from '../utils/pendingBillQueue';
+import { enqueuePendingBill, enqueueQueued } from '../utils/pendingBillQueue';
+import type { SubItem } from '../components/BillGroupItem';
 import { getUserPendingBills, saveUserPendingBills } from '../utils/storage';
 
 const makeUpdateOp = (overrides: Partial<OfflineOp> = {}): OfflineOp => ({
@@ -511,5 +514,263 @@ describe('OfflineOpLog: updatePendingOpPayload', () => {
 
     const ops = await getPendingOps(account);
     expect(ops[0].payload.amount).toBe(20);
+  });
+});
+
+describe('OfflineOpLog: #51 cancelled-add race', () => {
+  beforeEach(async () => {
+    await AsyncStorage.clear();
+  });
+
+  const makeAddOp = (localId: string, createdAt = 1): OfflineOp => ({
+    op: 'add',
+    clientOpId: localId,
+    entityId: localId,
+    baseVersion: 0,
+    payload: { client_local_id: localId },
+    retryParams: {
+      amount: 1,
+      type_id: 1,
+      type_name: 't',
+      date: 1,
+      pay_type: 1,
+      client_local_id: localId,
+    },
+    status: 'pending',
+    createdAt,
+    localOnly: true,
+  });
+
+  const makePendingBill = (localId: string): SubItem => ({
+    id: -1,
+    type: 't',
+    icon: '',
+    remark: '',
+    amount: -1,
+    typeId: 1,
+    date: '1',
+    payType: '1',
+    rawAmount: 1,
+    syncStatus: 'failed',
+    localId,
+    retryParams: {
+      amount: 1,
+      type_id: 1,
+      type_name: 't',
+      date: 1,
+      pay_type: 1,
+      client_local_id: localId,
+    },
+  });
+
+  it('前置检查拦截：add 在途前已被取消时跳过网络请求并清理墓碑', async () => {
+    const account = 'race_pre_cancel';
+    await enqueuePendingBill(account, makePendingBill('local_pre_cancelled'));
+    await saveOfflineOps(account, [
+      {
+        op: 'update',
+        clientOpId: 'op_blocker',
+        entityId: '55',
+        baseVersion: 0,
+        payload: { amount: 1, billId: 55 },
+        status: 'pending',
+        createdAt: 0,
+      },
+      makeAddOp('local_pre_cancelled', 1),
+    ]);
+    const addBill = jest.fn(async () => ({ code: 200, data: { id: 100 } }));
+    const updateBill = jest.fn(async () => {
+      await cancelLocalAdd(account, 'local_pre_cancelled');
+      return { code: 200 };
+    });
+    const res = await syncOfflineOps(account, {
+      addBill,
+      updateBill,
+      deleteBill: jest.fn(),
+    });
+
+    expect(addBill).not.toHaveBeenCalled();
+    expect(res.skippedCancelledAdd).toContain('local_pre_cancelled');
+    expect(await getPendingOps(account)).toEqual([]);
+    expect(await getUserPendingBills(account)).toEqual([]);
+  });
+
+  it('响应后检查：取消的 add 转为补偿删除并在下次同步删除服务端账单', async () => {
+    const account = 'race_post_cancel';
+    await enqueuePendingBill(account, makePendingBill('local_post_cancel'));
+    await saveOfflineOps(account, [makeAddOp('local_post_cancel')]);
+    const addBill = jest.fn(async () => {
+      await cancelLocalAdd(account, 'local_post_cancel');
+      return { code: 200, data: { id: 100 } };
+    });
+    const first = await syncOfflineOps(account, {
+      addBill,
+      updateBill: jest.fn(),
+      deleteBill: jest.fn(),
+    });
+
+    expect(first.skippedCancelledAdd).toContain('local_post_cancel');
+    expect(first.syncedAdd).toEqual([]);
+    expect(addBill).toHaveBeenCalledTimes(1);
+
+    const opsAfterFirst = await getPendingOps(account);
+    const compensationOp = opsAfterFirst.find(
+      op => op.op === 'delete' && op.entityId === '100'
+    );
+    expect(compensationOp?.payload.billId).toBe(100);
+    expect(compensationOp?.compensation).toBe(true);
+    expect(
+      opsAfterFirst.some(
+        op =>
+          op.op === 'delete' &&
+          op.entityId === 'local_post_cancel' &&
+          !op.payload?.billId
+      )
+    ).toBe(false);
+
+    const deleteBill = jest.fn(async () => ({ code: 200 }));
+    await syncOfflineOps(account, {
+      addBill: jest.fn(),
+      updateBill: jest.fn(),
+      deleteBill,
+    });
+    expect(deleteBill).toHaveBeenCalledWith(100);
+    expect(await getPendingOps(account)).toEqual([]);
+  });
+
+  it('in-flight 墓碑保护：add 请求在途时清理不移除墓碑', async () => {
+    const account = 'race_inflight';
+    await saveOfflineOps(account, [makeAddOp('local_inflight')]);
+    let tombstoneSurvivedInFlight = false;
+    const addBill = jest.fn(async () => {
+      await cancelLocalAdd(account, 'local_inflight');
+      await cancelAndCleanupCancelledAddTombstones(account);
+      const opsDuringInFlight = await getPendingOps(account);
+      tombstoneSurvivedInFlight = opsDuringInFlight.some(
+        op =>
+          op.op === 'delete' &&
+          op.entityId === 'local_inflight' &&
+          !op.payload?.billId
+      );
+      return { code: 500, msg: 'x' };
+    });
+    const res = await syncOfflineOps(account, {
+      addBill,
+      updateBill: jest.fn(),
+      deleteBill: jest.fn(),
+    });
+
+    expect(res.failed).toContain('local_inflight');
+    expect(tombstoneSurvivedInFlight).toBe(true);
+    // cancelLocalAdd 已移除 add op，请求结束后墓碑失去保护，被末尾清理移除
+    expect(await getPendingOps(account)).toEqual([]);
+  });
+
+  it('add op 仍存在时清理不移除墓碑', async () => {
+    const account = 'cleanup_add_present';
+    await saveOfflineOps(account, [
+      makeAddOp('local_keep', 1),
+      {
+        op: 'delete',
+        clientOpId: 'op_tomb_keep',
+        entityId: 'local_keep',
+        baseVersion: 0,
+        payload: { client_local_id: 'local_keep' },
+        status: 'pending',
+        createdAt: 2,
+        compensation: true,
+      },
+    ]);
+
+    await cancelAndCleanupCancelledAddTombstones(account);
+
+    const rawOps = await loadOfflineOps(account);
+    expect(
+      rawOps.some(
+        op =>
+          op.op === 'delete' &&
+          op.entityId === 'local_keep' &&
+          !op.payload?.billId
+      )
+    ).toBe(true);
+    expect(
+      rawOps.some(op => op.op === 'add' && op.entityId === 'local_keep')
+    ).toBe(true);
+  });
+
+  it('isCancelledAddTombstone 纯函数', () => {
+    const base = {
+      baseVersion: 0,
+      status: 'pending' as const,
+      createdAt: 1,
+    };
+    expect(
+      isCancelledAddTombstone({
+        ...base,
+        op: 'delete',
+        clientOpId: 'op_local',
+        entityId: 'local_x',
+        payload: { client_local_id: 'local_x' },
+      })
+    ).toBe(true);
+    expect(
+      isCancelledAddTombstone({
+        ...base,
+        op: 'delete',
+        clientOpId: 'op_server',
+        entityId: '5',
+        payload: { billId: 5 },
+      })
+    ).toBe(false);
+    expect(
+      isCancelledAddTombstone({
+        ...base,
+        op: 'add',
+        clientOpId: 'local_x',
+        entityId: 'local_x',
+        payload: { client_local_id: 'local_x' },
+      })
+    ).toBe(false);
+    expect(
+      isCancelledAddTombstone({
+        ...base,
+        op: 'delete',
+        clientOpId: 'op_bill_and_local',
+        entityId: 'abc',
+        payload: { billId: 99 },
+      })
+    ).toBe(false);
+  });
+
+  it('cancelAndCleanupCancelledAddTombstones 直接单测：移除失效墓碑保留正常 delete', async () => {
+    const account = 'cleanup_user';
+    await saveOfflineOps(account, [
+      {
+        op: 'delete',
+        clientOpId: 'op_tomb_local_gone',
+        entityId: 'local_gone',
+        baseVersion: 0,
+        payload: { client_local_id: 'local_gone' },
+        status: 'pending',
+        createdAt: 1,
+        compensation: true,
+      },
+      {
+        op: 'delete',
+        clientOpId: 'op_del_7',
+        entityId: '7',
+        baseVersion: 0,
+        payload: { billId: 7 },
+        status: 'pending',
+        createdAt: 2,
+      },
+    ]);
+
+    await cancelAndCleanupCancelledAddTombstones(account);
+
+    const ops = await getPendingOps(account);
+    expect(ops).toHaveLength(1);
+    expect(ops[0].entityId).toBe('7');
+    expect(ops[0].op).toBe('delete');
   });
 });

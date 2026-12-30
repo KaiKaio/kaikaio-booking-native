@@ -18,6 +18,26 @@ import { runPostBillEffects, PostBillInfo } from '../services/postBillEffects';
 import { traceAsync } from '../utils/perfTracing';
 import { buildSubItemFromServer } from '../utils/billListUtils';
 
+/**
+ * 纯函数：syncedAdd 的 server 数据中，哪些 localId 在响应返回后已被本地取消 → 应 enqueue 补偿删除。
+ * 抽出为纯函数便于单测，不依赖任何 hook/React。
+ */
+export function cancelledSyncedAddDeletes(
+  syncedAdd: string[],
+  addDataByLocalId: Map<string, { id: number }>,
+  isCancelledNow: (localId: string) => boolean
+): Map<string, number> {
+  const out = new Map<string, number>();
+  syncedAdd.forEach(localId => {
+    if (!isCancelledNow(localId)) return;
+    const serverId = addDataByLocalId.get(localId)?.id;
+    if (typeof serverId === 'number' && serverId > 0) {
+      out.set(localId, serverId);
+    }
+  });
+  return out;
+}
+
 type SyncStatus = 'syncing' | 'synced' | 'failed';
 
 type UsePendingBillQueueParams = {
@@ -121,12 +141,24 @@ export const usePendingBillQueue = ({
     const result = await syncOfflineOps(account, deps, opFilter);
 
     if (result.syncedAdd.length > 0) {
+      const cancelledSyncedAddIds = new Set<string>();
+      for (const localId of result.syncedAdd) {
+        if (await isCancelled(account, localId)) {
+          cancelledSyncedAddIds.add(localId);
+        }
+      }
+      const compDeletes = cancelledSyncedAddDeletes(
+        result.syncedAdd,
+        addDataByLocalId as unknown as Map<string, { id: number }>,
+        localId => cancelledSyncedAddIds.has(localId)
+      );
       let needsRefetchFallback = false;
       result.syncedAdd.forEach(localId => {
         const serverData = addDataByLocalId.get(localId);
         if (serverData) {
           const serverId = serverData.id;
           serverIdByLocalIdRef.current.set(localId, serverId);
+          if (compDeletes.has(localId)) return;
           upsertLocalDataItem(
             buildSubItemFromServer(serverData, getCategoryIcon),
             item => item.localId === localId || item.id === serverId
@@ -139,6 +171,27 @@ export const usePendingBillQueue = ({
           runPostBillEffectsWithRetryParams(retryParams);
         }
       });
+      for (const [localId, serverId] of compDeletes) {
+        serverIdByLocalIdRef.current.delete(localId);
+        try {
+          await enqueueDeleteOp(account, {
+            entityId: String(serverId),
+            billId: serverId,
+            compensation: true,
+          });
+        } catch (error) {
+          console.error('Failed to enqueue compensation delete after cancelled sync', error);
+        }
+      }
+      const delIds = [...compDeletes.values()];
+      if (delIds.length > 0) {
+        delIds.forEach(serverId => removeDataItems(item => item.id === serverId));
+        try {
+          await syncOfflineOps(account, { addBill: () => Promise.resolve(null), updateBill: () => Promise.resolve(null), deleteBill: (id: number) => deleteBill(id) });
+        } catch (error) {
+          console.error('Failed to sync compensation delete after cancelled sync', error);
+        }
+      }
       if (needsRefetchFallback) {
         if (loadingRef.current) {
           needsRefetchRef.current = true;

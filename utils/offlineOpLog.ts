@@ -50,6 +50,8 @@ export interface OfflineSyncResult {
   syncedUpdate: number[];
   failed: string[];
   tombstonedAdd: string[];
+  /** 回放前发现已被本地取消（cancelLocalAdd）而跳过的 add：不发网络请求，直接移除 add op 与 pending bill */
+  skippedCancelledAdd: string[];
 }
 
 /**
@@ -101,6 +103,10 @@ export function saveOfflineOps(account: string, ops: OfflineOp[]): Promise<void>
 export function newOpId(prefix = 'op'): string {
   return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`;
 }
+
+// 正在执行 add 网络请求的 localId 集合（key: `${account}:${localId}`）。
+// 作用：cancelLocalAdd 与在途 add 并发时，阻止墓碑清理误删「稍后会拿到 serverId 并转补偿删除」的墓碑。
+const inFlightAddIds = new Set<string>();
 
 /**
  * 合并同一实体的离线操作：
@@ -551,6 +557,54 @@ export function isCancelled(account: string, localId: string): Promise<boolean> 
   });
 }
 
+/**
+ * 判断是否为「撤销本地未同步新增」产生的无 billId 墓碑：
+ * 本地 add 的 entityId/clientOpId 均为 localId（形如 local_<ts>_<rand>，非纯数字），
+ * 服务端真实删除的 entityId 是数字 serverId，因此该形状可安全区分。
+ */
+export function isCancelledAddTombstone(op: OfflineOp): boolean {
+  return (
+    op.op === 'delete' &&
+    !op.payload?.billId &&
+    !Number.isFinite(Number(op.entityId))
+  );
+}
+
+/**
+ * 清理已失效的取消墓碑：
+ * 对应 add op 已不存在，且该 localId 无其他 delete op（含带 billId 的补偿删除），
+ * 且不在途（add 网络请求未结束）时，该墓碑已无拦截作用，安全移除。
+ * 必须在 enqueueQueued 之外被调用（内部走队列，避免重入）。
+ */
+export async function cancelAndCleanupCancelledAddTombstones(
+  account: string
+): Promise<void> {
+  await enqueueQueued(async () => {
+    const ops = await readRawOfflineOps(account);
+    const remaining: OfflineOp[] = [];
+    let removed = 0;
+    for (const op of ops) {
+      if (
+        isCancelledAddTombstone(op) &&
+        !ops.some(
+          other =>
+            other !== op &&
+            other.entityId === op.entityId &&
+            (other.op === 'add' || other.op === 'delete')
+        ) &&
+        !inFlightAddIds.has(`${account}:${op.entityId}`)
+      ) {
+        removed++;
+        continue;
+      }
+      remaining.push(op);
+    }
+    if (removed > 0) {
+      await writeRawOfflineOps(account, remaining);
+    }
+  });
+}
+
 export function applyDeleteFilter<T extends { id: number }>(
   items: T[],
   pendingDeletes: Set<number>
@@ -582,6 +636,7 @@ export async function syncOfflineOps(
     syncedUpdate: [],
     failed: [],
     tombstonedAdd: [],
+    skippedCancelledAdd: [],
   };
 
   let ops: OfflineOp[] = [];
@@ -595,7 +650,17 @@ export async function syncOfflineOps(
     ops = ops.filter(opFilter);
   }
 
-  const handleAddTombstone = async (clientOpId: string) => {
+  const handleAddTombstone = async (clientOpId: string, checkCancelled = false) => {
+    if (checkCancelled && (await isCancelled(account, clientOpId))) {
+      await removeOfflineOp(account, clientOpId);
+      try {
+        await removePendingBill(account, clientOpId);
+      } catch (error) {
+        console.error('Failed to remove tombstoned pending bill', error);
+      }
+      result.skippedCancelledAdd.push(clientOpId);
+      return;
+    }
     await removeOfflineOp(account, clientOpId);
     try {
       await removePendingBill(account, clientOpId);
@@ -611,31 +676,57 @@ export async function syncOfflineOps(
       await markOfflineOpStatus(account, op.clientOpId, 'pending');
 
       if (op.op === 'add') {
+        const inKey = `${account}:${op.clientOpId}`;
+        inFlightAddIds.add(inKey);
         try {
-          const params = normalizeOfflineBillPayload(op.retryParams ?? op.payload);
-          const res = await deps.addBill(params);
-          if (res && res.code === 409) {
-            await handleAddTombstone(op.clientOpId);
-          } else if (res && res.code === 200) {
+          if (await isCancelled(account, op.clientOpId)) {
             await removeOfflineOp(account, op.clientOpId);
             try {
               await removePendingBill(account, op.clientOpId);
             } catch (error) {
-              console.error('Failed to remove synced pending bill', error);
+              console.error('Failed to remove cancelled pending bill', error);
             }
-            result.syncedAdd.push(op.clientOpId);
-          } else {
-            await markOfflineOpStatus(account, op.clientOpId, 'failed');
-            result.failed.push(op.clientOpId);
+            result.skippedCancelledAdd.push(op.clientOpId);
+            continue;
           }
-        } catch (error) {
-          if (isApiBusinessErrorCode(error, 409)) {
-            await handleAddTombstone(op.clientOpId);
-          } else {
-            console.error('Offline add sync failed', op.clientOpId, error);
-            await markOfflineOpStatus(account, op.clientOpId, 'failed');
-            result.failed.push(op.clientOpId);
+          try {
+            const params = normalizeOfflineBillPayload(op.retryParams ?? op.payload);
+            const res = await deps.addBill(params);
+            if (res && res.code === 409) {
+              await handleAddTombstone(op.clientOpId, true);
+            } else if (res && res.code === 200) {
+              const newServerId = res.data?.id ?? res.data?._id;
+              if (await isCancelled(account, op.clientOpId)) {
+                await enqueueDeleteOp(account, {
+                  entityId: String(newServerId),
+                  billId: newServerId,
+                  compensation: true,
+                });
+                result.skippedCancelledAdd.push(op.clientOpId);
+                continue;
+              }
+              await removeOfflineOp(account, op.clientOpId);
+              try {
+                await removePendingBill(account, op.clientOpId);
+              } catch (error) {
+                console.error('Failed to remove synced pending bill', error);
+              }
+              result.syncedAdd.push(op.clientOpId);
+            } else {
+              await markOfflineOpStatus(account, op.clientOpId, 'failed');
+              result.failed.push(op.clientOpId);
+            }
+          } catch (error) {
+            if (isApiBusinessErrorCode(error, 409)) {
+              await handleAddTombstone(op.clientOpId, true);
+            } else {
+              console.error('Offline add sync failed', op.clientOpId, error);
+              await markOfflineOpStatus(account, op.clientOpId, 'failed');
+              result.failed.push(op.clientOpId);
+            }
           }
+        } finally {
+          inFlightAddIds.delete(inKey);
         }
         continue;
       }
@@ -685,6 +776,8 @@ export async function syncOfflineOps(
       result.failed.push(op.clientOpId);
     }
   }
+
+  await cancelAndCleanupCancelledAddTombstones(account);
 
   return result;
 }
