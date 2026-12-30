@@ -174,10 +174,11 @@ export const addBill = async (params: AddBillParams): Promise<AddBillResponse> =
   });
 };
 
-export const deleteBill = async (id: number): Promise<any> => {
+export const deleteBill = async (id: number, raw = false): Promise<any> => {
   return request(`/api/bill/delete`, {
     method: 'POST',
     body: JSON.stringify({ id }),
+    raw,
   });
 };
 

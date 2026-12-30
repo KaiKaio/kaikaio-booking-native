@@ -618,6 +618,7 @@ export function isDeleteIdempotentSuccess(
 ): boolean {
   if (!res) return false;
   if (res.code === 200) return true;
+  if (res.code === 404) return true; // 服务端记录已不存在（跨端已删/物理清理），视为幂等成功
   const msg = typeof res.msg === 'string' ? res.msg : '';
   return /不存在|未找到|已删除|404|not\s*found/i.test(msg);
 }
@@ -766,9 +767,15 @@ export async function syncOfflineOps(
             result.failed.push(op.clientOpId);
           }
         } catch (error) {
-          console.error('Offline delete sync failed', op.clientOpId, error);
-          await markOfflineOpStatus(account, op.clientOpId, 'failed');
-          result.failed.push(op.clientOpId);
+          if (isApiBusinessErrorCode(error, 404)) {
+            // 服务端 404 = 记录已不存在，删除目标已达成，视为幂等成功
+            await removeOfflineOp(account, op.clientOpId);
+            result.syncedDelete.push(billId);
+          } else {
+            console.error('Offline delete sync failed', op.clientOpId, error);
+            await markOfflineOpStatus(account, op.clientOpId, 'failed');
+            result.failed.push(op.clientOpId);
+          }
         }
       }
     } catch (error) {

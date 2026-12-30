@@ -135,7 +135,7 @@ export const usePendingBillQueue = ({
         }
         return res;
       },
-      deleteBill: (id: number) => deleteBill(id),
+      deleteBill: (id: number) => deleteBill(id, true),
     };
 
     const result = await syncOfflineOps(account, deps, opFilter);
@@ -187,7 +187,7 @@ export const usePendingBillQueue = ({
       if (delIds.length > 0) {
         delIds.forEach(serverId => removeDataItems(item => item.id === serverId));
         try {
-          await syncOfflineOps(account, { addBill: () => Promise.resolve(null), updateBill: () => Promise.resolve(null), deleteBill: (id: number) => deleteBill(id) });
+          await syncOfflineOps(account, { addBill: () => Promise.resolve(null), updateBill: () => Promise.resolve(null), deleteBill: (id: number) => deleteBill(id, true) });
         } catch (error) {
           console.error('Failed to sync compensation delete after cancelled sync', error);
         }

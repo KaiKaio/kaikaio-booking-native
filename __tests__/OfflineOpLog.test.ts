@@ -100,6 +100,10 @@ describe('OfflineOpLog: isDeleteIdempotentSuccess', () => {
     expect(isDeleteIdempotentSuccess({ code: 500, msg: '服务器错误' })).toBe(false);
     expect(isDeleteIdempotentSuccess(undefined)).toBe(false);
   });
+
+  it('code===404 视为幂等成功（raw 模式返回对象）', () => {
+    expect(isDeleteIdempotentSuccess({ code: 404, msg: '记录不存在或无权删除' })).toBe(true);
+  });
 });
 
 describe('OfflineOpLog: legacyBillToAddOp', () => {
@@ -401,6 +405,42 @@ describe('OfflineOpLog: syncOfflineOps', () => {
     expect(res.syncedDelete).toEqual([9]);
     expect(res.failed).toEqual([]);
     expect(await getPendingOps(account)).toEqual([]);
+  });
+
+  it('delete 回放收到 404 业务异常时视为幂等成功并删除 op', async () => {
+    const account = 'sync_delete_404_thrown';
+    await enqueueDeleteOp(account, { entityId: '9', billId: 9 });
+    const deleteBill = jest.fn(async () => {
+      throw new ApiBusinessError(404, '记录不存在或无权删除');
+    });
+    const res = await syncOfflineOps(account, {
+      addBill: jest.fn(),
+      updateBill: jest.fn(),
+      deleteBill,
+    });
+
+    expect(res.syncedDelete).toEqual([9]);
+    expect(res.failed).toEqual([]);
+    expect(await getPendingOps(account)).toEqual([]);
+  });
+
+  it('delete 回放收到非 404 业务异常时标记 failed 并保留 op', async () => {
+    const account = 'sync_delete_other_err';
+    const op = await enqueueDeleteOp(account, { entityId: '11', billId: 11 });
+    const deleteBill = jest.fn(async () => {
+      throw new ApiBusinessError(400, '参数错误');
+    });
+    const res = await syncOfflineOps(account, {
+      addBill: jest.fn(),
+      updateBill: jest.fn(),
+      deleteBill,
+    });
+
+    expect(res.syncedDelete).toEqual([]);
+    expect(res.failed).toEqual([op.clientOpId]);
+    const ops = await getPendingOps(account);
+    expect(ops).toHaveLength(1);
+    expect(ops[0].status).toBe('failed');
   });
 
   it('update 失败保留 op 并标记 failed，异常不抛出', async () => {
