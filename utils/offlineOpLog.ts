@@ -6,12 +6,13 @@ import {
   saveUserPendingBills,
 } from './storage';
 import { enqueueQueued, removePendingBill } from './pendingBillQueue';
+import { extractConflictCurrent, normalizeConflictCurrent } from './billConflict';
 import type { AddBillParams } from '../types/bill';
 
 export { getOfflineOpsKey };
 
 export type OfflineOpType = 'add' | 'update' | 'delete';
-export type OfflineOpStatus = 'pending' | 'failed';
+export type OfflineOpStatus = 'pending' | 'failed' | 'conflict';
 
 export interface OfflineOpLogPayload {
   amount?: number;
@@ -29,19 +30,30 @@ export interface OfflineOp {
   op: OfflineOpType;
   clientOpId: string; // add 为 localId；update/delete 为 op_<ts>_<rand>
   entityId: string; // add 为 localId，update/delete 为 String(serverId)
-  baseVersion: number; // 预留，本期固定为 0
+  baseVersion?: number; // 乐观锁基准版本；旧数据缺省按 0 处理
   payload: OfflineOpLogPayload;
   retryParams?: AddBillParams; // add 专用，兼容旧 retryParams
   status: OfflineOpStatus;
   createdAt: number;
   localOnly?: boolean; // add 专用：本地乐观新增
   compensation?: boolean; // delete 专用：补偿删除（撤销已同步新增）
+  conflictCurrent?: any; // 409 时服务端最新账单（或墓碑摘要）
+  conflictAt?: number;
+}
+
+export interface OfflineConflict {
+  clientOpId: string;
+  op: OfflineOpType;
+  entityId: string;
+  billId?: number;
+  current: any;
+  payload?: OfflineOpLogPayload;
 }
 
 export interface OfflineSyncDeps {
   addBill: (p: any) => Promise<any>;
   updateBill: (p: any) => Promise<any>;
-  deleteBill: (id: number) => Promise<any>;
+  deleteBill: (id: number, baseVersion?: number) => Promise<any>;
 }
 
 export interface OfflineSyncResult {
@@ -52,6 +64,7 @@ export interface OfflineSyncResult {
   tombstonedAdd: string[];
   /** 回放前发现已被本地取消（cancelLocalAdd）而跳过的 add：不发网络请求，直接移除 add op 与 pending bill */
   skippedCancelledAdd: string[];
+  conflicts: OfflineConflict[];
 }
 
 /**
@@ -127,6 +140,7 @@ export function mergeOpForEntity(
         payload: { ...existing.payload, ...incoming.payload },
         compensation: incoming.compensation ?? existing.compensation,
         status: incoming.status,
+        baseVersion: incoming.baseVersion ?? existing.baseVersion ?? 0,
       };
     }
     return incoming;
@@ -138,12 +152,15 @@ export function mergeOpForEntity(
   }
 
   if (existing.op === 'update' && incoming.op === 'update') {
-    return {
+    const merged: OfflineOp = {
       ...existing,
       payload: { ...existing.payload, ...incoming.payload },
       status: incoming.status,
-      baseVersion: existing.baseVersion ?? incoming.baseVersion ?? 0,
+      baseVersion: incoming.baseVersion ?? existing.baseVersion ?? 0,
     };
+    delete merged.conflictCurrent;
+    delete merged.conflictAt;
+    return merged;
   }
 
   if (existing.op === 'add' && existing.localOnly) {
@@ -212,6 +229,7 @@ export function enqueueDeleteOp(
     entityId: string;
     billId?: number;
     compensation?: boolean;
+    baseVersion?: number;
   }
 ): Promise<OfflineOp> {
   return enqueueQueued(async () => {
@@ -241,6 +259,7 @@ export function enqueueDeleteOp(
         payload: { ...existing.payload, ...payload },
         status: 'pending',
         compensation: input.compensation ? true : existing.compensation,
+        baseVersion: input.baseVersion ?? existing.baseVersion ?? 0,
       };
       await writeRawOfflineOps(
         account,
@@ -253,7 +272,7 @@ export function enqueueDeleteOp(
       op: 'delete',
       clientOpId: newOpId('op'),
       entityId,
-      baseVersion: 0,
+      baseVersion: input.baseVersion ?? 0,
       payload,
       status: 'pending',
       createdAt: Date.now(),
@@ -383,7 +402,7 @@ export function markOfflineOpStatus(
         billsChanged = true;
         return {
           ...bill,
-          syncStatus: status === 'failed' ? 'failed' : 'syncing',
+          syncStatus: status === 'pending' ? 'syncing' : 'failed',
         };
       });
       if (billsChanged) {
@@ -392,6 +411,66 @@ export function markOfflineOpStatus(
     } catch (error) {
       console.error('Failed to update pending bill status in op log', error);
     }
+  });
+}
+
+export function markOfflineOpConflict(
+  account: string,
+  clientOpId: string,
+  current: any
+): Promise<void> {
+  return enqueueQueued(async () => {
+    const ops = await readRawOfflineOps(account);
+    let changed = false;
+    const nextOps = ops.map(op => {
+      if (op.clientOpId === clientOpId) {
+        changed = true;
+        return {
+          ...op,
+          status: 'conflict' as const,
+          conflictCurrent: current ?? null,
+          conflictAt: Date.now(),
+        };
+      }
+      return op;
+    });
+    if (changed) {
+      await writeRawOfflineOps(account, nextOps);
+    }
+  });
+}
+
+export function resolveOfflineOpConflict(
+  account: string,
+  clientOpId: string,
+  mode: 'server' | 'override'
+): Promise<OfflineOp | null> {
+  return enqueueQueued(async () => {
+    const ops = await readRawOfflineOps(account);
+    if (mode === 'server') {
+      const nextOps = ops.filter(op => op.clientOpId !== clientOpId);
+      if (nextOps.length !== ops.length) {
+        await writeRawOfflineOps(account, nextOps);
+      }
+      return null;
+    }
+
+    const index = ops.findIndex(op => op.clientOpId === clientOpId);
+    if (index < 0) return null;
+    const existing = ops[index];
+    const currentVersion = existing.conflictCurrent?.version;
+    const resolved: OfflineOp = {
+      ...existing,
+      status: 'pending',
+      baseVersion:
+        typeof currentVersion === 'number' ? currentVersion : existing.baseVersion,
+    };
+    delete resolved.conflictCurrent;
+    delete resolved.conflictAt;
+    const nextOps = ops.slice();
+    nextOps[index] = resolved;
+    await writeRawOfflineOps(account, nextOps);
+    return resolved;
   });
 }
 
@@ -638,6 +717,7 @@ export async function syncOfflineOps(
     failed: [],
     tombstonedAdd: [],
     skippedCancelledAdd: [],
+    conflicts: [],
   };
 
   let ops: OfflineOp[] = [];
@@ -647,6 +727,7 @@ export async function syncOfflineOps(
     console.error('Failed to load offline ops for sync', error);
     return result;
   }
+  ops = ops.filter(op => op.status !== 'conflict');
   if (opFilter) {
     ops = ops.filter(opFilter);
   }
@@ -735,8 +816,23 @@ export async function syncOfflineOps(
       if (op.op === 'update') {
         const billId = op.payload.billId ?? Number(op.entityId);
         try {
-          const res = await deps.updateBill({ ...normalizeOfflineBillPayload(op.payload), id: billId });
-          if (res && res.code === 200) {
+          const res = await deps.updateBill({
+            ...normalizeOfflineBillPayload(op.payload),
+            id: billId,
+            base_version: op.baseVersion ?? 0,
+          });
+          if (res?.code === 409) {
+            const current = normalizeConflictCurrent(res.data);
+            await markOfflineOpConflict(account, op.clientOpId, current);
+            result.conflicts.push({
+              clientOpId: op.clientOpId,
+              op: 'update',
+              entityId: op.entityId,
+              billId,
+              current,
+              payload: op.payload,
+            });
+          } else if (res && res.code === 200) {
             await removeOfflineOp(account, op.clientOpId);
             result.syncedUpdate.push(billId);
           } else {
@@ -744,9 +840,22 @@ export async function syncOfflineOps(
             result.failed.push(op.clientOpId);
           }
         } catch (error) {
-          console.error('Offline update sync failed', op.clientOpId, error);
-          await markOfflineOpStatus(account, op.clientOpId, 'failed');
-          result.failed.push(op.clientOpId);
+          if (isApiBusinessErrorCode(error, 409)) {
+            const current = extractConflictCurrent(error);
+            await markOfflineOpConflict(account, op.clientOpId, current);
+            result.conflicts.push({
+              clientOpId: op.clientOpId,
+              op: 'update',
+              entityId: op.entityId,
+              billId,
+              current,
+              payload: op.payload,
+            });
+          } else {
+            console.error('Offline update sync failed', op.clientOpId, error);
+            await markOfflineOpStatus(account, op.clientOpId, 'failed');
+            result.failed.push(op.clientOpId);
+          }
         }
         continue;
       }
@@ -758,8 +867,19 @@ export async function syncOfflineOps(
           continue;
         }
         try {
-          const res = await deps.deleteBill(billId);
-          if (isDeleteIdempotentSuccess(res)) {
+          const res = await deps.deleteBill(billId, op.baseVersion ?? 0);
+          if (res?.code === 409) {
+            const current = normalizeConflictCurrent(res.data);
+            await markOfflineOpConflict(account, op.clientOpId, current);
+            result.conflicts.push({
+              clientOpId: op.clientOpId,
+              op: 'delete',
+              entityId: op.entityId,
+              billId,
+              current,
+              payload: op.payload,
+            });
+          } else if (isDeleteIdempotentSuccess(res)) {
             await removeOfflineOp(account, op.clientOpId);
             result.syncedDelete.push(billId);
           } else {
@@ -767,7 +887,18 @@ export async function syncOfflineOps(
             result.failed.push(op.clientOpId);
           }
         } catch (error) {
-          if (isApiBusinessErrorCode(error, 404)) {
+          if (isApiBusinessErrorCode(error, 409)) {
+            const current = extractConflictCurrent(error);
+            await markOfflineOpConflict(account, op.clientOpId, current);
+            result.conflicts.push({
+              clientOpId: op.clientOpId,
+              op: 'delete',
+              entityId: op.entityId,
+              billId,
+              current,
+              payload: op.payload,
+            });
+          } else if (isApiBusinessErrorCode(error, 404)) {
             // 服务端 404 = 记录已不存在，删除目标已达成，视为幂等成功
             await removeOfflineOp(account, op.clientOpId);
             result.syncedDelete.push(billId);

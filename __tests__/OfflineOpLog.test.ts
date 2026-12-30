@@ -12,7 +12,9 @@ import {
   isDeleteIdempotentSuccess,
   legacyBillToAddOp,
   loadOfflineOps,
+  markOfflineOpConflict,
   mergeOpForEntity,
+  resolveOfflineOpConflict,
   saveOfflineOps,
   syncOfflineOps,
   updatePendingOpPayload,
@@ -401,7 +403,7 @@ describe('OfflineOpLog: syncOfflineOps', () => {
       deleteBill,
     });
 
-    expect(deleteBill).toHaveBeenCalledWith(9);
+    expect(deleteBill).toHaveBeenCalledWith(9, 0);
     expect(res.syncedDelete).toEqual([9]);
     expect(res.failed).toEqual([]);
     expect(await getPendingOps(account)).toEqual([]);
@@ -674,7 +676,7 @@ describe('OfflineOpLog: #51 cancelled-add race', () => {
       updateBill: jest.fn(),
       deleteBill,
     });
-    expect(deleteBill).toHaveBeenCalledWith(100);
+    expect(deleteBill).toHaveBeenCalledWith(100, 0);
     expect(await getPendingOps(account)).toEqual([]);
   });
 
@@ -812,5 +814,174 @@ describe('OfflineOpLog: #51 cancelled-add race', () => {
     expect(ops).toHaveLength(1);
     expect(ops[0].entityId).toBe('7');
     expect(ops[0].op).toBe('delete');
+  });
+});
+
+describe('OfflineOpLog: #58 乐观锁 409 冲突', () => {
+  beforeEach(async () => {
+    await AsyncStorage.clear();
+  });
+
+  it('update 回放携带 base_version 并成功清除 op', async () => {
+    const account = 'optlock_update_ok';
+    await enqueueUpdateOp(account, {
+      entityId: '7',
+      payload: { amount: 3, billId: 7 },
+      baseVersion: 4,
+    });
+    const updateBill = jest.fn(async () => ({ code: 200 }));
+    const res = await syncOfflineOps(account, {
+      addBill: jest.fn(),
+      updateBill,
+      deleteBill: jest.fn(),
+    });
+
+    expect(updateBill).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 7, base_version: 4 })
+    );
+    expect(res.syncedUpdate).toContain(7);
+    expect(await getPendingOps(account)).toEqual([]);
+  });
+
+  it('update 抛 409 时持久化为待确认冲突，且后续同步不再自动重放', async () => {
+    const account = 'optlock_update_409';
+    const op = await enqueueUpdateOp(account, {
+      entityId: '7',
+      payload: { amount: 3, billId: 7 },
+      baseVersion: 4,
+    });
+    const updateBill = jest.fn(async () => {
+      throw new ApiBusinessError(409, '冲突', {
+        current: { id: 7, version: 5, type_name: '餐饮' },
+      });
+    });
+    const res = await syncOfflineOps(account, {
+      addBill: jest.fn(),
+      updateBill,
+      deleteBill: jest.fn(),
+    });
+
+    expect(res.syncedUpdate).toEqual([]);
+    expect(res.failed).toEqual([]);
+    expect(res.conflicts).toHaveLength(1);
+    expect(res.conflicts[0]).toMatchObject({
+      clientOpId: op.clientOpId,
+      op: 'update',
+      entityId: '7',
+      billId: 7,
+    });
+    expect(res.conflicts[0].current.version).toBe(5);
+
+    const ops = await getPendingOps(account);
+    expect(ops).toHaveLength(1);
+    expect(ops[0].status).toBe('conflict');
+    expect(ops[0].conflictCurrent.version).toBe(5);
+
+    updateBill.mockClear();
+    const res2 = await syncOfflineOps(account, {
+      addBill: jest.fn(),
+      updateBill,
+      deleteBill: jest.fn(),
+    });
+    expect(updateBill).not.toHaveBeenCalled();
+    expect(res2.conflicts).toEqual([]);
+    expect(res2.failed).toEqual([]);
+  });
+
+  it('delete 返回 409 对象时记录冲突并保留 op', async () => {
+    const account = 'optlock_delete_res_409';
+    const op = await enqueueDeleteOp(account, { entityId: '9', billId: 9 });
+    const deleteBill = jest.fn(async () => ({
+      code: 409,
+      msg: '冲突',
+      data: { id: 9, version: 2, deleted_at: '2026-12-30 10:00:00' },
+    }));
+    const res = await syncOfflineOps(account, {
+      addBill: jest.fn(),
+      updateBill: jest.fn(),
+      deleteBill,
+    });
+
+    expect(deleteBill).toHaveBeenCalledWith(9, 0);
+    expect(res.syncedDelete).toEqual([]);
+    expect(res.failed).toEqual([]);
+    expect(res.conflicts).toHaveLength(1);
+    expect(res.conflicts[0]).toMatchObject({
+      clientOpId: op.clientOpId,
+      op: 'delete',
+      entityId: '9',
+      billId: 9,
+    });
+    expect(res.conflicts[0].current.version).toBe(2);
+    const ops = await getPendingOps(account);
+    expect(ops).toHaveLength(1);
+    expect(ops[0].status).toBe('conflict');
+    expect(ops[0].conflictCurrent.version).toBe(2);
+  });
+
+  it('delete 抛 409 业务错误时同样进入 conflicts', async () => {
+    const account = 'optlock_delete_409_throw';
+    const op = await enqueueDeleteOp(account, { entityId: '9', billId: 9 });
+    const deleteBill = jest.fn(async () => {
+      throw new ApiBusinessError(409, '冲突', { id: 9, version: 2 });
+    });
+    const res = await syncOfflineOps(account, {
+      addBill: jest.fn(),
+      updateBill: jest.fn(),
+      deleteBill,
+    });
+
+    expect(res.syncedDelete).toEqual([]);
+    expect(res.failed).toEqual([]);
+    expect(res.conflicts).toHaveLength(1);
+    expect(res.conflicts[0]).toMatchObject({
+      clientOpId: op.clientOpId,
+      op: 'delete',
+      billId: 9,
+    });
+    expect(res.conflicts[0].current.version).toBe(2);
+    expect((await getPendingOps(account))[0].status).toBe('conflict');
+  });
+
+  it('resolveOfflineOpConflict server 模式移除 op 并返回 null', async () => {
+    const account = 'optlock_resolve_server';
+    const op = await enqueueUpdateOp(account, {
+      entityId: '7',
+      payload: { amount: 3, billId: 7 },
+      baseVersion: 4,
+    });
+    await markOfflineOpConflict(account, op.clientOpId, { id: 7, version: 5 });
+
+    const resolved = await resolveOfflineOpConflict(account, op.clientOpId, 'server');
+    expect(resolved).toBeNull();
+    expect(await getPendingOps(account)).toEqual([]);
+  });
+
+  it('resolveOfflineOpConflict override 模式回写新版本并以 base_version=5 重放成功', async () => {
+    const account = 'optlock_resolve_override';
+    const op = await enqueueUpdateOp(account, {
+      entityId: '7',
+      payload: { amount: 3, billId: 7 },
+      baseVersion: 4,
+    });
+    await markOfflineOpConflict(account, op.clientOpId, { id: 7, version: 5 });
+
+    const resolved = await resolveOfflineOpConflict(account, op.clientOpId, 'override');
+    expect(resolved).not.toBeNull();
+    expect(resolved?.baseVersion).toBe(5);
+    expect(resolved?.status).toBe('pending');
+    expect(resolved?.conflictCurrent).toBeUndefined();
+
+    const updateBill = jest.fn(async () => ({ code: 200 }));
+    const res = await syncOfflineOps(account, {
+      addBill: jest.fn(),
+      updateBill,
+      deleteBill: jest.fn(),
+    });
+    expect(updateBill).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 7, base_version: 5 })
+    );
+    expect(res.syncedUpdate).toContain(7);
+    expect(await getPendingOps(account)).toEqual([]);
   });
 });

@@ -25,6 +25,7 @@ export type SubItem = {
   retryParams?: AddBillParams; // 用于重试的参数
   opSyncStatus?: 'pending' | 'failed'; // 离线操作同步状态（预留）
   bookId?: number; // 账单所属账本（0 = 默认账本）
+  version?: number; // 行版本号（乐观锁 base_version）
 };
 
 // 定义 DailyBillGroup 类型
@@ -40,7 +41,7 @@ export type BillGroupItemProps = {
   highlightedLocalId: string | null;
   onDeleteSuccess: () => void;
   onDelete: ({ id, localId }: { id: number; localId?: string }) => Promise<void>;
-  onDeleteServer?: (serverId: number) => Promise<void> | void;
+  onDeleteServer?: (serverId: number, version?: number) => Promise<void> | void;
   onEdit: (id: number) => void;
   onRetry: (localId: string) => Promise<void>;
 };
@@ -105,7 +106,7 @@ export type BillRowProps = {
 export type BillRowActions = {
   onDeleteSuccess: () => void;
   onDelete: (payload: { id: number; localId?: string }) => Promise<void> | void;
-  onDeleteServer?: (serverId: number) => Promise<void> | void;
+  onDeleteServer?: (serverId: number, version?: number) => Promise<void> | void;
   onEdit: (id: number) => void;
   onRetry: (localId: string) => Promise<void>;
   onMoveToBook?: (id: number) => void;

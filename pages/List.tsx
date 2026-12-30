@@ -22,6 +22,7 @@ import type { Book } from '../services/books';
 import { useBook } from '../context/BookContext';
 import { navigate } from '../utils/navigationRef';
 import MoveBookModal from '../components/MoveBookModal';
+import BillConflictDialog from '../components/BillConflictDialog';
 import CategoryIcon from '@/components/CategoryIcon';
 import { useCategory } from '../context/CategoryContext';
 import { theme } from '@/theme';
@@ -38,7 +39,10 @@ import {
   updatePendingOpPayload,
   isCancelled,
   cancelLocalAdd,
+  resolveOfflineOpConflict,
 } from '@/utils/offlineOpLog';
+import type { OfflineConflict, OfflineOpType } from '@/utils/offlineOpLog';
+import { extractConflictCurrent, formatLocalOpSummary } from '../utils/billConflict';
 import {
   BillTemplate,
   removeTemplate,
@@ -68,6 +72,19 @@ import TemplateBar from '../components/TemplateBar';
 export type SyncStatus = 'syncing' | 'synced' | 'failed';
 
 export type DataState = 'online' | 'offline-cached' | 'empty' | 'error';
+
+interface ConflictDialogState {
+  kind: 'offline' | 'moveBook';
+  clientOpId?: string;
+  entityId?: string;
+  op?: OfflineOpType;
+  billId?: number;
+  bookId?: number;
+  bookName?: string;
+  actionLabel: string;
+  localSummary?: string;
+  current: any;
+}
 
 
 const List = () => {
@@ -142,6 +159,25 @@ const List = () => {
     return unsubscribe;
   }, [fetchBills, loadingRef, needsRefetchRef]);
 
+  const [conflictQueue, setConflictQueue] = useState<ConflictDialogState[]>([]);
+  const notifiedConflictRef = useRef<Set<string>>(new Set());
+
+  const handleOfflineConflicts = useCallback((conflicts: OfflineConflict[]) => {
+    const fresh = conflicts.filter(c => !notifiedConflictRef.current.has(c.clientOpId));
+    if (fresh.length === 0) return;
+    fresh.forEach(c => notifiedConflictRef.current.add(c.clientOpId));
+    setConflictQueue(prev => [...prev, ...fresh.map(c => ({
+      kind: 'offline' as const,
+      clientOpId: c.clientOpId,
+      entityId: c.entityId,
+      op: c.op,
+      billId: c.billId,
+      actionLabel: c.op === 'update' ? '修改账单' : c.op === 'delete' ? '删除账单' : '离线操作',
+      localSummary: c.op === 'update' ? formatLocalOpSummary(c.payload) : undefined,
+      current: c.current,
+    }))]);
+  }, []);
+
   const {
     performSyncOfflineOps,
     handleRetrySync,
@@ -160,6 +196,7 @@ const List = () => {
     removeDataItems,
     upsertLocalDataItem,
     updateLocalBillStatus,
+    onOfflineConflicts: handleOfflineConflicts,
   });
 
   // ===== 记账成功轻量 Toast + 撤销 =====
@@ -403,6 +440,7 @@ const List = () => {
         await enqueueUpdateOp(account, {
           entityId: String(editingId),
           payload: { ...updateParams, billId: editingId },
+          baseVersion: oldItem?.version ?? 0,
         });
         const syncInfo = await performSyncOfflineOps(account);
         const synced = !!syncInfo && syncInfo.result.syncedUpdate.includes(editingId);
@@ -419,6 +457,8 @@ const List = () => {
             needsRefetchRef.current = true;
           }
           showToast('已保存');
+        } else if (syncInfo?.result.conflicts.some(c => c.op === 'update' && c.entityId === String(editingId))) {
+          // 冲突已入队列，由冲突弹窗处理，不提示失败
         } else {
           showToast('修改失败，已留在本地，稍后自动同步');
         }
@@ -625,26 +665,88 @@ const List = () => {
     const billId = moveTargetBillId;
     if (billId == null || movingBook) return;
     setMovingBook(true);
+    const billVersion = findSubItemById(billId)?.version;
     try {
-      await moveBillToBook(billId, book.id);
+      await moveBillToBook(billId, book.id, billVersion);
       removeDataItems(item => item.id === billId);
       setMoveTargetBillId(null);
       showToast(`已移动到「${book.name}」`);
     } catch (error: any) {
-      showToast(error?.message || '移动失败，请重试');
+      if (getApiBusinessErrorCode(error) === 409) {
+        const current = extractConflictCurrent(error);
+        setConflictQueue(prev => [...prev, {
+          kind: 'moveBook',
+          billId,
+          bookId: book.id,
+          bookName: book.name,
+          actionLabel: '移动到账本',
+          localSummary: `目标账本「${book.name}」`,
+          current,
+        }]);
+      } else {
+        showToast(error?.message || '移动失败，请重试');
+      }
     } finally {
       setMovingBook(false);
     }
-  }, [moveTargetBillId, movingBook, removeDataItems]);
+  }, [moveTargetBillId, movingBook, removeDataItems, findSubItemById]);
 
   const rowActions = useMemo<BillRowActions>(() => ({
     onDeleteSuccess: onRefresh,
     onDelete: handleDeleteOptimisticBill,
-    onDeleteServer: handleDeleteServer,
+    onDeleteServer: (id, version) => handleDeleteServer(id, version),
     onEdit: handleEdit,
     onRetry: handleRetrySync,
     onMoveToBook: (id: number) => setMoveTargetBillId(id),
   }), [onRefresh, handleDeleteOptimisticBill, handleDeleteServer, handleEdit, handleRetrySync]);
+
+  const handleConflictUseServer = async () => {
+    const state = conflictQueue[0];
+    if (!state) return;
+    if (state.kind === 'offline' && state.clientOpId) {
+      if (state.entityId) notifiedConflictRef.current.delete(state.clientOpId);
+      const account = await getActiveAccount();
+      if (account) await resolveOfflineOpConflict(account, state.clientOpId, 'server');
+    }
+    setConflictQueue(prev => prev.slice(1));
+    showToast('已使用服务端版本');
+    await fetchBills();
+  };
+
+  const handleConflictOverride = async () => {
+    const state = conflictQueue[0];
+    if (!state) return;
+    setConflictQueue(prev => prev.slice(1));
+    if (state.kind === 'moveBook') {
+      if (state.billId == null || state.bookId == null) return;
+      const v = typeof state.current?.version === 'number' ? state.current.version : undefined;
+      try {
+        await moveBillToBook(state.billId, state.bookId, v);
+        removeDataItems(item => item.id === state.billId);
+        showToast(`已移动到「${state.bookName ?? ''}」`);
+      } catch (error) {
+        if (getApiBusinessErrorCode(error) === 409) {
+          setConflictQueue(prev => [...prev, { ...state, current: extractConflictCurrent(error) }]);
+        } else {
+          showToast((error as any)?.message || '移动失败，请重试');
+        }
+      }
+      return;
+    }
+    if (!state.clientOpId || !state.entityId) return;
+    const account = await getActiveAccount();
+    if (!account) return;
+    await resolveOfflineOpConflict(account, state.clientOpId, 'override');
+    notifiedConflictRef.current.delete(state.clientOpId);
+    const syncInfo = await performSyncOfflineOps(account);
+    if (!syncInfo) return;
+    const still = syncInfo.result.conflicts.find(c => c.clientOpId === state.clientOpId);
+    if (!still && !syncInfo.result.failed.includes(state.clientOpId) &&
+        !syncInfo.result.syncedUpdate.includes(Number(state.entityId)) &&
+        !syncInfo.result.syncedDelete.includes(Number(state.entityId))) {
+      showToast('同步未完成，请稍后重试');
+    }
+  };
 
   const renderRow = useCallback(({ item }: { item: BillRow }) => (
     <BillRowItem
@@ -652,6 +754,8 @@ const List = () => {
       isHighlighted={item.kind === 'item' && item.item.localId === highlightedLocalId}
     />
   ), [highlightedLocalId]);
+
+  const currentConflict = conflictQueue[0];
 
   return (
     <View style={styles.root}>
@@ -752,6 +856,15 @@ const List = () => {
         onClose={() => {
           if (!movingBook) setMoveTargetBillId(null);
         }}
+      />
+
+      <BillConflictDialog
+        visible={!!currentConflict}
+        actionLabel={currentConflict?.actionLabel ?? ''}
+        localSummary={currentConflict?.localSummary}
+        current={currentConflict?.current ?? null}
+        onUseServer={handleConflictUseServer}
+        onOverride={handleConflictOverride}
       />
 
       <View style={[styles.fabContainer, { bottom: 40 + insets.bottom }]}>

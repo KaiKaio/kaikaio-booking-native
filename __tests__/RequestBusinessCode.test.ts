@@ -91,4 +91,19 @@ describe('request 业务 code 集中处理', () => {
 
     await expect(request('/api/test', { raw: true })).resolves.toEqual(envelope);
   });
+
+  it('业务 code 409 抛出的 ApiBusinessError 携带响应 data.current', async () => {
+    mockJsonResponse({
+      code: 409,
+      msg: '账单已被其他设备修改，请刷新后重试',
+      data: { current: { id: 1, version: 2 } },
+    });
+
+    const error = await request('/api/test').catch((e: any) => e);
+
+    expect(error).toBeInstanceOf(ApiBusinessError);
+    expect(error.code).toBe(409);
+    expect(error.message).toBe('账单已被其他设备修改，请刷新后重试');
+    expect(error.data.current.version).toBe(2);
+  });
 });

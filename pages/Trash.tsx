@@ -18,6 +18,9 @@ import { RootStackParamList } from '../types/navigation';
 import type { TrashBill } from '../types/bill';
 import { useBook } from '../context/BookContext';
 import ConfirmDialog, { ConfirmDialogConfig } from '../components/ConfirmDialog';
+import BillConflictDialog from '../components/BillConflictDialog';
+import { getApiBusinessErrorCode } from '../request';
+import { extractConflictCurrent, formatBillSnapshot } from '../utils/billConflict';
 import { showToast } from '../utils/toast';
 import { billRefreshBus } from '../utils/refreshBus';
 import {
@@ -48,6 +51,7 @@ const Trash = () => {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [confirmConfig, setConfirmConfig] = useState<ConfirmDialogConfig | null>(null);
+  const [restoreConflict, setRestoreConflict] = useState<{ bill: TrashBill; current: any } | null>(null);
 
   // 重新加载第一页（恢复/彻底删除/切换账本后调用）
   const loadTrash = useCallback(async () => {
@@ -114,17 +118,47 @@ const Trash = () => {
     if (busy) return;
     setBusy(true);
     try {
-      await restoreBill(bill.id);
+      await restoreBill(bill.id, bill.version);
       showToast('账单已恢复');
       // 通知账单列表刷新，恢复后的账单回到所属月份列表
       billRefreshBus.notify();
       await loadTrash();
     } catch (err) {
+      if (isTrashBusinessError(err, 409) || getApiBusinessErrorCode(err) === 409) {
+        setRestoreConflict({ bill, current: extractConflictCurrent(err) });
+        return;
+      }
       Alert.alert('提示', formatTrashError(err, '恢复失败，请重试'));
       // 410 超过保留期 / 404 已被清理或恢复：刷新列表剔除失效项
       if (isTrashBusinessError(err, 410) || isTrashBusinessError(err, 404)) {
         await loadTrash();
       }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleRestoreUseServer = () => {
+    setRestoreConflict(null);
+    loadTrash();
+  };
+
+  const handleRestoreOverride = async () => {
+    const conflict = restoreConflict;
+    if (!conflict || busy) return;
+    setRestoreConflict(null);
+    setBusy(true);
+    try {
+      await restoreBill(conflict.bill.id, conflict.current?.version);
+      showToast('账单已恢复');
+      billRefreshBus.notify();
+      await loadTrash();
+    } catch (err) {
+      if (isTrashBusinessError(err, 409) || getApiBusinessErrorCode(err) === 409) {
+        setRestoreConflict({ bill: conflict.bill, current: extractConflictCurrent(err) });
+        return;
+      }
+      Alert.alert('提示', formatTrashError(err, '恢复失败，请重试'));
     } finally {
       setBusy(false);
     }
@@ -289,6 +323,17 @@ const Trash = () => {
           visible
           {...confirmConfig}
           onRequestClose={() => setConfirmConfig(null)}
+        />
+      )}
+
+      {restoreConflict && (
+        <BillConflictDialog
+          visible
+          actionLabel="恢复账单"
+          localSummary={formatBillSnapshot(restoreConflict.bill)}
+          current={restoreConflict.current}
+          onUseServer={handleRestoreUseServer}
+          onOverride={handleRestoreOverride}
         />
       )}
 

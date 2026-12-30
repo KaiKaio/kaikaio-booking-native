@@ -12,8 +12,9 @@ import {
   enqueueDeleteOp,
   isCancelled,
   cancelLocalAdd,
+  getPendingOps,
 } from '../utils/offlineOpLog';
-import type { OfflineOp } from '../utils/offlineOpLog';
+import type { OfflineConflict, OfflineOp } from '../utils/offlineOpLog';
 import { runPostBillEffects, PostBillInfo } from '../services/postBillEffects';
 import { traceAsync } from '../utils/perfTracing';
 import { buildSubItemFromServer } from '../utils/billListUtils';
@@ -52,6 +53,7 @@ type UsePendingBillQueueParams = {
   removeDataItems: (matcher: (item: SubItem) => boolean) => void;
   upsertLocalDataItem: (nextItem: SubItem, matcher: (item: SubItem) => boolean) => void;
   updateLocalBillStatus: (localId: string, status: SyncStatus) => Promise<void>;
+  onOfflineConflicts?: (conflicts: OfflineConflict[]) => void;
 };
 
 export const usePendingBillQueue = ({
@@ -66,6 +68,7 @@ export const usePendingBillQueue = ({
   removeDataItems,
   upsertLocalDataItem,
   updateLocalBillStatus,
+  onOfflineConflicts,
 }: UsePendingBillQueueParams) => {
   // 防止 AppState 回到前台与 Tab 聚焦同时触发导致并发重放离线队列
   const syncInFlightRef = useRef(false);
@@ -135,7 +138,11 @@ export const usePendingBillQueue = ({
         }
         return res;
       },
-      deleteBill: (id: number) => deleteBill(id, true),
+      deleteBill: (id: number, baseVersion?: number) =>
+        deleteBill(id, {
+          raw: true,
+          ...(baseVersion !== undefined ? { baseVersion } : {}),
+        }),
     };
 
     const result = await syncOfflineOps(account, deps, opFilter);
@@ -187,7 +194,7 @@ export const usePendingBillQueue = ({
       if (delIds.length > 0) {
         delIds.forEach(serverId => removeDataItems(item => item.id === serverId));
         try {
-          await syncOfflineOps(account, { addBill: () => Promise.resolve(null), updateBill: () => Promise.resolve(null), deleteBill: (id: number) => deleteBill(id, true) });
+          await syncOfflineOps(account, { addBill: () => Promise.resolve(null), updateBill: () => Promise.resolve(null), deleteBill: (id: number) => deleteBill(id, { raw: true }) });
         } catch (error) {
           console.error('Failed to sync compensation delete after cancelled sync', error);
         }
@@ -239,8 +246,33 @@ export const usePendingBillQueue = ({
       }));
     }
 
+    if (onOfflineConflicts) {
+      try {
+        const pendingOps = await getPendingOps(account);
+        const conflicts: OfflineConflict[] = pendingOps
+          .filter(op => op.status === 'conflict')
+          .map(op => {
+            const numericId = Number(op.entityId);
+            const billId =
+              op.payload?.billId ??
+              (Number.isFinite(numericId) ? numericId : undefined);
+            return {
+              clientOpId: op.clientOpId,
+              op: op.op,
+              entityId: op.entityId,
+              billId,
+              current: op.conflictCurrent ?? null,
+              payload: op.payload,
+            };
+          });
+        onOfflineConflicts(conflicts);
+      } catch (error) {
+        console.error('Failed to collect offline conflicts', error);
+      }
+    }
+
     return { result, addDataByLocalId, updateDataById, retryParamsByLocalId };
-  }, [fetchBills, getCategoryIcon, loadingRef, needsRefetchRef, removeDataItems, runPostBillEffectsWithRetryParams, setData, showToast, upsertLocalDataItem]);
+  }, [fetchBills, getCategoryIcon, loadingRef, needsRefetchRef, onOfflineConflicts, removeDataItems, runPostBillEffectsWithRetryParams, setData, showToast, upsertLocalDataItem]);
 
   const handleRetrySync = useCallback(async (localId: string) => {
     const account = await getActiveAccount();
@@ -361,7 +393,7 @@ export const usePendingBillQueue = ({
   );
 
   // 服务端已有账单删除：写 delete op → 乐观移除 → 立即尝试同步
-  const handleDeleteServer = useCallback(async (serverId: number) => {
+  const handleDeleteServer = useCallback(async (serverId: number, version?: number) => {
     const account = await getActiveAccount();
     let opPersisted = false;
     if (account) {
@@ -369,6 +401,7 @@ export const usePendingBillQueue = ({
         await enqueueDeleteOp(account, {
           entityId: String(serverId),
           billId: serverId,
+          baseVersion: version,
         });
         opPersisted = true;
       } catch (error) {

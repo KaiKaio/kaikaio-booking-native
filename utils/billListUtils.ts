@@ -52,6 +52,7 @@ export const transformDailyBills = (
         date: bill.date,
         rawAmount: amount,
         ...(bill.book_id !== undefined ? { bookId: bill.book_id } : {}),
+        ...(bill.version !== undefined ? { version: bill.version } : {}),
       };
     });
 
@@ -152,6 +153,7 @@ export const buildSubItemFromServer = (
     rawAmount: amountAbs,
     localId: bill.client_local_id || undefined, // 关键：从服务端保留 localId，防止被替换后丢失高亮匹配
     ...(bill.book_id !== undefined ? { bookId: bill.book_id } : {}),
+    ...(bill.version !== undefined ? { version: bill.version } : {}),
   };
 };
 

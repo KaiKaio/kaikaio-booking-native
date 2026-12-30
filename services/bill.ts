@@ -6,6 +6,7 @@ import {
   EarliestItemDateResponse,
   AddBillParams,
   AddBillResponse,
+  UpdateBillParams,
   UpdateBillResponse,
   StatisticsResponse,
   StatisticsResponseData,
@@ -209,15 +210,20 @@ export const addBill = async (params: AddBillParams): Promise<AddBillResponse> =
   });
 };
 
-export const deleteBill = async (id: number, raw = false): Promise<any> => {
-  return request(`/api/bill/delete`, {
+export const deleteBill = async (
+  id: number,
+  options: { baseVersion?: number; raw?: boolean } = {}
+): Promise<any> => {
+  const body: Record<string, any> = { id };
+  if (options.baseVersion !== undefined) body.base_version = options.baseVersion;
+  return request('/api/bill/delete', {
     method: 'POST',
-    body: JSON.stringify({ id }),
-    raw,
+    body: JSON.stringify(body),
+    ...(options.raw ? { raw: true } : {}),
   });
 };
 
-export const updateBill = async (params: AddBillParams & { id: number }): Promise<UpdateBillResponse> => {
+export const updateBill = async (params: UpdateBillParams): Promise<UpdateBillResponse> => {
   return request('/api/bill/update', {
     method: 'POST',
     body: JSON.stringify(params),
@@ -272,11 +278,14 @@ export const getMonthList = async (
 // 单条账单移动到指定账本
 export const moveBillToBook = async (
   id: number,
-  bookId: number
+  bookId: number,
+  baseVersion?: number
 ): Promise<{ code: number; msg?: string; data: BillDetail | null }> => {
+  const body: Record<string, any> = { id, book_id: bookId };
+  if (baseVersion !== undefined) body.base_version = baseVersion;
   return request('/api/bill/moveBook', {
     method: 'POST',
-    body: JSON.stringify({ id, book_id: bookId }),
+    body: JSON.stringify(body),
   });
 };
 
@@ -304,10 +313,12 @@ export const getTrashList = async (params: TrashListParams = {}): Promise<TrashL
 };
 
 // 恢复回收站账单：成功返回恢复后的完整账单；超 30 天（业务码 410）、不存在/他人（404）抛 ApiBusinessError
-export const restoreBill = async (id: number): Promise<BillDetail | null> => {
+export const restoreBill = async (id: number, baseVersion?: number): Promise<BillDetail | null> => {
+  const body: Record<string, any> = { id };
+  if (baseVersion !== undefined) body.base_version = baseVersion;
   const res: { code: number; msg?: string; data: BillDetail | null } = await request('/api/bill/restore', {
     method: 'POST',
-    body: JSON.stringify({ id }),
+    body: JSON.stringify(body),
   });
   return res?.data ?? null;
 };

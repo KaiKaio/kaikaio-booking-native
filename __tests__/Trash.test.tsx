@@ -29,13 +29,19 @@ jest.mock('react-native-vector-icons/MaterialIcons', () => {
 jest.mock('../request', () => {
   class ApiBusinessError extends Error {
     code: number;
-    constructor(code: number, message: string) {
+    data?: any;
+    constructor(code: number, message: string, data?: any) {
       super(message);
       this.name = 'ApiBusinessError';
       this.code = code;
+      this.data = data;
     }
   }
-  return { __esModule: true, default: jest.fn(), ApiBusinessError };
+  const getApiBusinessErrorCode = (error: any) =>
+    error && error.name === 'ApiBusinessError' && typeof error.code === 'number'
+      ? error.code
+      : null;
+  return { __esModule: true, default: jest.fn(), ApiBusinessError, getApiBusinessErrorCode };
 });
 
 jest.mock('../services/bill', () => ({
@@ -229,7 +235,7 @@ describe('回收站页面（issue #30）', () => {
     await flush();
 
     expect(mockRestoreBill).toHaveBeenCalledTimes(1);
-    expect(mockRestoreBill).toHaveBeenCalledWith(101);
+    expect(mockRestoreBill).toHaveBeenCalledWith(101, 2);
     expect(notifySpy).toHaveBeenCalledTimes(1);
     expect((global as any).__lastAlert).toEqual(['提示', '账单已恢复']);
     // 恢复后重新拉取回收站，已恢复账单从列表消失

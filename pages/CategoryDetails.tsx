@@ -10,12 +10,30 @@ import MonthSelector from '@/components/MonthSelector';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { theme } from '@/theme';
 import { fetchMonthBillsPaged, deleteBill, updateBill } from '../services/bill';
+import { getApiBusinessErrorCode } from '../request';
+import { extractConflictCurrent, formatLocalOpSummary } from '../utils/billConflict';
 import { computeSummaryFromGroups } from '@/utils/listSummary';
 import { useBook } from '../context/BookContext';
-import { DailyBill, BillDetail } from '../types/bill';
+import { DailyBill, BillDetail, UpdateBillParams } from '../types/bill';
 import BillGroupItem, { DailyBillGroup, SubItem } from '@/components/BillGroupItem';
 import BillForm, { BillFormRef } from '@/components/BillForm';
+import BillConflictDialog from '@/components/BillConflictDialog';
 import type { BillData } from '../types/bill';
+
+type CategoryDetailsConflict =
+  | {
+      kind: 'update';
+      billId: number;
+      params: UpdateBillParams;
+      current: any;
+      localSummary?: string;
+    }
+  | {
+      kind: 'delete';
+      billId: number;
+      current: any;
+      localSummary?: string;
+    };
 
 type CategoryDetailsNavigationProp = NativeStackNavigationProp<RootStackParamList, 'CategoryDetails'>;
 type CategoryDetailsRouteProp = RouteProp<RootStackParamList, 'CategoryDetails'>;
@@ -41,9 +59,11 @@ const CategoryDetails: React.FC<CategoryDetailsProps> = ({ navigation, route }) 
   const [summary, setSummary] = useState({ totalExpense: 0, totalIncome: 0 });
   const [editingId, setEditingId] = useState<number | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [conflict, setConflict] = useState<CategoryDetailsConflict | null>(null);
 
   const billFormRef = useRef<BillFormRef>(null);
   const inflightAbortRef = useRef<AbortController | null>(null);
+  const editingVersionRef = useRef<number | undefined>(undefined);
 
   useEffect(() => {
     return () => {
@@ -87,6 +107,7 @@ const CategoryDetails: React.FC<CategoryDetailsProps> = ({ navigation, route }) 
           payType: String(bill.pay_type) as '1' | '2',
           date: bill.date,
           rawAmount: amount,
+          ...(bill.version !== undefined ? { version: bill.version } : {}),
         };
       });
 
@@ -169,6 +190,7 @@ const CategoryDetails: React.FC<CategoryDetailsProps> = ({ navigation, route }) 
 
     if (targetItem) {
       setEditingId(id);
+      editingVersionRef.current = targetItem.version;
       // 解析日期
       let dateObj: Date;
       const dateVal = String(targetItem.date);
@@ -211,7 +233,7 @@ const CategoryDetails: React.FC<CategoryDetailsProps> = ({ navigation, route }) 
 
     setIsSubmitting(true);
     try {
-      const res = await updateBill(params);
+      const res = await updateBill({ ...params, base_version: editingVersionRef.current });
       if (res.code !== 200) {
         throw new Error(res.msg || '修改失败');
       }
@@ -219,6 +241,22 @@ const CategoryDetails: React.FC<CategoryDetailsProps> = ({ navigation, route }) 
       setEditingId(null);
       await onRefresh();
     } catch (error: any) {
+      if (getApiBusinessErrorCode(error) === 409) {
+        setConflict({
+          kind: 'update',
+          billId: editingId,
+          params,
+          current: extractConflictCurrent(error),
+          localSummary: formatLocalOpSummary({
+            amount: params.amount,
+            type_name: params.type_name,
+            pay_type: params.pay_type,
+            date: params.date,
+            remark: params.remark,
+          }),
+        });
+        return;
+      }
       Alert.alert('错误', error.message || '修改失败');
     } finally {
       setIsSubmitting(false);
@@ -253,6 +291,83 @@ const CategoryDetails: React.FC<CategoryDetailsProps> = ({ navigation, route }) 
     );
   };
 
+  // 删除服务端账单（带乐观锁版本）
+  const handleDeleteServer = async (serverId: number, version?: number) => {
+    const item = data.flatMap(g => g.items).find(i => i.id === serverId);
+    const v = version ?? item?.version;
+    try {
+      const res = await deleteBill(serverId, { baseVersion: v });
+      if (res.code === 200) {
+        Alert.alert('成功', '账单已删除');
+        await onRefresh();
+      } else {
+        throw new Error(res.msg || '删除失败');
+      }
+    } catch (error: any) {
+      if (getApiBusinessErrorCode(error) === 409) {
+        setConflict({
+          kind: 'delete',
+          billId: serverId,
+          current: extractConflictCurrent(error),
+          localSummary: formatLocalOpSummary({
+            type_name: item?.type,
+            pay_type: item?.payType !== undefined ? Number(item.payType) : undefined,
+            amount: item?.rawAmount,
+            date: item?.date as any,
+            remark: item?.remark,
+          }),
+        });
+        return;
+      }
+      Alert.alert('错误', error.message || '删除失败');
+    }
+  };
+
+  const handleConflictUseServer = async () => {
+    setConflict(null);
+    await fetchBills();
+  };
+
+  const handleConflictOverride = async () => {
+    const current = conflict;
+    if (!current) return;
+    setConflict(null);
+    try {
+      if (current.kind === 'update') {
+        const res = await updateBill({
+          ...current.params,
+          base_version: current.current?.version,
+        });
+        if (res.code !== 200) {
+          throw new Error(res.msg || '修改失败');
+        }
+        Alert.alert('成功', '账单修改成功');
+        setEditingId(null);
+        await onRefresh();
+      } else {
+        const res = await deleteBill(current.billId, {
+          baseVersion: current.current?.version,
+        });
+        if (res.code === 200) {
+          Alert.alert('成功', '账单已删除');
+          await onRefresh();
+        } else {
+          throw new Error(res.msg || '删除失败');
+        }
+      }
+    } catch (error: any) {
+      if (getApiBusinessErrorCode(error) === 409) {
+        if (current.kind === 'update') {
+          setConflict({ ...current, current: extractConflictCurrent(error) });
+        } else {
+          setConflict({ ...current, current: extractConflictCurrent(error) });
+        }
+        return;
+      }
+      Alert.alert('错误', error.message || (current.kind === 'update' ? '修改失败' : '删除失败'));
+    }
+  };
+
   // 重试同步（CategoryDetails 不支持离线账单，提供空实现）
   const handleRetry = async (localId: string) => {
     Alert.alert('提示', '此页面不支持重试同步操作');
@@ -265,6 +380,7 @@ const CategoryDetails: React.FC<CategoryDetailsProps> = ({ navigation, route }) 
       highlightedLocalId={null}
       onDeleteSuccess={onRefresh}
       onDelete={handleDelete}
+      onDeleteServer={handleDeleteServer}
       onEdit={handleEdit}
       onRetry={handleRetry}
     />
@@ -346,6 +462,15 @@ const CategoryDetails: React.FC<CategoryDetailsProps> = ({ navigation, route }) 
           </View>
         </View>
       )}
+
+      <BillConflictDialog
+        visible={!!conflict}
+        actionLabel={conflict?.kind === 'update' ? '修改账单' : '删除账单'}
+        localSummary={conflict?.localSummary}
+        current={conflict?.current ?? null}
+        onUseServer={handleConflictUseServer}
+        onOverride={handleConflictOverride}
+      />
     </View>
   );
 };

@@ -51,10 +51,12 @@ export function resolveRequestUrl(url: string): string {
 
 export class ApiBusinessError extends Error {
   code: number;
-  constructor(code: number, message: string) {
+  data?: any;
+  constructor(code: number, message: string, data?: any) {
     super(message);
     this.name = 'ApiBusinessError';
     this.code = code;
+    this.data = data;
   }
 }
 
@@ -81,7 +83,7 @@ function assertBusinessCode(data: any, raw?: boolean): void {
   if (raw === true) return;
   // code: 0 来自 4000 远程透传接口（login/logout/register 等），与 200 同为成功码
   if (data && typeof data === 'object' && typeof data.code === 'number' && data.code !== 200 && data.code !== 0) {
-    throw new ApiBusinessError(data.code, data.msg || '请求失败');
+    throw new ApiBusinessError(data.code, data.msg || '请求失败', data.data);
   }
 }
 

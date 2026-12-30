@@ -20,6 +20,7 @@ export interface BillDetail {
   create_time: string;
   client_local_id?: string;
   book_id?: number;
+  version?: number; // 行版本号（后端列表/更新响应带）；老数据可能缺省
 }
 
 export interface DailyBill {
@@ -65,6 +66,11 @@ export interface AddBillResponse {
   code: number;
   msg: string;
   data: (BillDetail & { client_local_id?: string }) | null;
+}
+
+export interface UpdateBillParams extends AddBillParams {
+  id: number;
+  base_version?: number;
 }
 
 export interface UpdateBillResponse {

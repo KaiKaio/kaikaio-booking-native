@@ -21,6 +21,7 @@ import ReanimatedSwipeable, { SwipeableMethods } from 'react-native-gesture-hand
 import Icon from 'react-native-vector-icons/MaterialIcons';
 import CategoryIcon from './CategoryIcon';
 import { deleteBill } from '../services/bill';
+import { getApiBusinessErrorCode } from '../request';
 import { cleanRecurringRemark } from '../services/recurringBills';
 import { theme } from '@/theme';
 import { useCategory } from '../context/CategoryContext';
@@ -34,11 +35,12 @@ export interface BillItemProps {
   remark: string;
   amount: number;
   payType?: '1' | '2';  // '1'=支出, '2'=收入
+  version?: number;
   onDeleteSuccess?: () => void;
   // 删除回调：用于处理“本地乐观数据”删除（避免误调用真实删除接口）
   onDelete?: (payload: { id: number; localId?: string; syncStatus?: 'syncing' | 'synced' | 'failed' }) => Promise<void> | void;
   // 服务端已有账单删除回调：由父组件写入离线 delete op 并驱动列表更新
-  onDeleteServer?: (serverId: number) => Promise<void> | void;
+  onDeleteServer?: (serverId: number, version?: number) => Promise<void> | void;
   onEdit?: (id: number) => void;
   onMoveToBook?: (id: number) => void;
   isLast?: boolean;
@@ -49,7 +51,7 @@ export interface BillItemProps {
   isHighlighted?: boolean;
 }
 
-const BillItem: React.FC<BillItemProps> = ({ id, type, typeId, icon, remark, amount, payType, onDeleteSuccess, onDelete, onDeleteServer, onEdit, onMoveToBook, isLast, syncStatus, localId, onRetry, isHighlighted }) => {
+const BillItem: React.FC<BillItemProps> = ({ id, type, typeId, icon, remark, amount, payType, version, onDeleteSuccess, onDelete, onDeleteServer, onEdit, onMoveToBook, isLast, syncStatus, localId, onRetry, isHighlighted }) => {
   const [deleting, setDeleting] = useState(false);
   const swipeableRef = useRef<SwipeableMethods>(null);
   // 高亮闪烁进度（0=正常背景，1=高亮背景），由 reanimated 在 UI 线程驱动
@@ -108,12 +110,12 @@ const BillItem: React.FC<BillItemProps> = ({ id, type, typeId, icon, remark, amo
 
       // 服务端已有账单：优先走父组件统一离线删除管线
       if (onDeleteServer) {
-        await onDeleteServer(id);
+        await onDeleteServer(id, version);
         swipeableRef.current?.close();
         return;
       }
 
-      const res = await deleteBill(id);
+      const res = await deleteBill(id, { baseVersion: version });
       if (res.code === 200) {
         // Close swipeable
         swipeableRef.current?.close();
@@ -123,7 +125,11 @@ const BillItem: React.FC<BillItemProps> = ({ id, type, typeId, icon, remark, amo
         showToast('删除失败，请重试');
       }
     } catch (error) {
-      showToast('删除失败，请重试');
+      if (getApiBusinessErrorCode(error) === 409) {
+        showToast('账单已被其他设备修改，请刷新后重试');
+      } else {
+        showToast('删除失败，请重试');
+      }
       console.error(error);
     } finally {
       setDeleting(false);
