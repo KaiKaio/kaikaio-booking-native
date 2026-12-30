@@ -10,7 +10,8 @@ import type { ReminderSettings } from './reminderSettings';
 // - 类型化 KV：(type, id) 为键，payload 透传 JSON
 // - 冲突解决：updatedAt 最后写入优先（LWW），客户端侧用本地 meta 记录每条配置的 updatedAt
 // - 删除：软删标记（deleted: true），多端同步后由本地移除
-// - 增量游标 since：服务端单调自增 rev（取上次响应 data.cursor）；
+// - 增量游标 since：服务端单调自增 rev（取上次 pull 响应 data.cursor）；
+//   push 响应 cursor 不作为本地 pull 游标；
 //   serverTime（毫秒时间戳）已废弃，仅为兼容保留，禁止用作同步位点
 
 export type SyncConfigType = 'recurring_bill' | 'bill_template' | 'reminder_settings';
@@ -249,25 +250,27 @@ export interface PushBatchRunOptions {
   items: SyncItem[];
   meta: SyncMetaMap; // 推送开始的 meta 快照（函数内部拷贝，不得 mutate 入参对象）
   versionBefore: number; // push 前 getSyncDirtyVersion 的值
-  cursorBefore: number; // 当前同步游标
+  cursorBefore: number; // push 开始前的 pull 游标（结果原样返回，不推进）
 }
 
 export interface PushBatchRunResult {
   ok: boolean; // 所有批次成功，或空 items 无需推送
   results: PushResultItem[]; // 成功批次的 results 按推送顺序聚合（含 accepted:false 项）
-  cursor: number; // advanceSyncCursor 单调推进后的最终游标
+  cursor: number; // pull 游标（保持 cursorBefore 不变，push 不推进 pull 游标）
   needResync: boolean; // push 期间本地版本变化，需立即补推
   meta: SyncMetaMap; // 已合并全部 accepted 条目的 meta
 }
 
 /**
- * 串行分批推送待同步条目：每批成功后立即持久化 meta、清理本批 accepted 的墓碑并推进游标。
+ * 串行分批推送待同步条目：每批成功后立即持久化 meta、清理本批 accepted 的墓碑。
+ * push 不推进 pull 游标（pull 游标只由 pull 响应 cursor 推进）：不采纳 push 响应 cursor，
+ * 也不写 saveSyncSince，返回的 cursor 恒等于 cursorBefore。
  * 任一批失败则停止（保留 dirty，不回滚已成功批次，LWW 幂等重试自然收敛）；
  * push 期间本地版本变化则停止剩余批次并标记 needResync。
  */
 export async function runPushBatches(opts: PushBatchRunOptions): Promise<PushBatchRunResult> {
   const nextMeta: SyncMetaMap = { ...opts.meta };
-  let cursor = opts.cursorBefore;
+  const cursor = opts.cursorBefore;
   const results: PushResultItem[] = [];
   try {
     const batches = chunkSyncItems(opts.items);
@@ -321,17 +324,14 @@ export async function runPushBatches(opts: PushBatchRunOptions): Promise<PushBat
       }
 
       results.push(...batchResults);
-      cursor = advanceSyncCursor(cursor, resp.cursor);
 
       // 版本变化说明 push 期间又有新变更（markConfigChanged 已置脏），
       // 停止剩余批次并保留 dirty，由外层立即补推。
       if ((await getSyncDirtyVersion(opts.account)) !== opts.versionBefore) {
-        await saveSyncSince(opts.account, cursor);
         return { ok: true, results, cursor, needResync: true, meta: nextMeta };
       }
     }
 
-    await saveSyncSince(opts.account, cursor);
     // 版本未变说明本次 push 覆盖了全部本地变更；版本变化说明 push 期间又有新变更，
     // 必须保留 dirty，由外层立即补推。
     const versionAfter = await getSyncDirtyVersion(opts.account);

@@ -90,7 +90,7 @@ async function applyPulledItems(
   return nextMeta;
 }
 
-async function runSyncOnce(): Promise<{ ok: boolean; needResync: boolean }> {
+export async function runSyncOnce(): Promise<{ ok: boolean; needResync: boolean }> {
   const account = await getActiveAccount();
   if (!account) return { ok: true, needResync: false };
 
@@ -172,20 +172,17 @@ async function runSyncOnce(): Promise<{ ok: boolean; needResync: boolean }> {
   );
   if (!pushRun.ok) return { ok: false, needResync: false }; // 推送失败保留脏标记，等待下次触发重试
   meta = pushRun.meta;
-  cursor = pushRun.cursor; // runPushBatches 内部已 saveSyncSince，这里只同步本地变量
 
-  // 存在被服务端拒绝（远端更新）的条目时，再拉一次让远端版本收敛到本地。
-  // 注意：被拒条目的远端版本行 rev 大于同步起点游标，故从 sinceBeforePull 重拉；
-  // 若用推进后的 cursor 作 since 会漏掉这些行，分歧无法收敛。
-  const hasRejected = pushRun.results.some(result => !result.accepted);
-  if (hasRejected) {
-    const reconcile = await pullConfigs(sinceBeforePull || undefined);
-    if (reconcile) {
-      const reconciledMeta = await applyPulledItems(account, reconcile.items || [], meta);
-      await saveSyncMeta(account, reconciledMeta);
-      cursor = advanceSyncCursor(cursor, reconcile.cursor);
-      await saveSyncSince(account, cursor);
-    }
+  // push 成功后始终用 push 前的游标 sinceBeforePull 做一次增量重拉：
+  // push 响应 cursor 是全局最大 rev，直接推进 pull 游标会跳过其他设备并发写入的 rev；
+  // 被拒项的远端版本行 rev 同样大于 sinceBeforePull，也由这次重拉覆盖收敛。
+  // 重拉失败（返回 null）时不更新游标、不报错，留待下次同步重试。
+  const reconcile = await pullConfigs(sinceBeforePull || undefined);
+  if (reconcile) {
+    const reconciledMeta = await applyPulledItems(account, reconcile.items || [], meta);
+    await saveSyncMeta(account, reconciledMeta);
+    cursor = advanceSyncCursor(cursor, reconcile.cursor);
+    await saveSyncSince(account, cursor);
   }
 
   return { ok: pulled !== null, needResync: pushRun.needResync };

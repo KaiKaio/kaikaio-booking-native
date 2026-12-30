@@ -127,7 +127,7 @@ describe('runPushBatches 分批推送', () => {
     expect(await AsyncStorage.getItem(getConfigSyncSinceKey(account))).toBe('3');
   });
 
-  it('281 条按 4 批全部成功：逐批持久化 meta、清理墓碑、推进游标并清 dirty', async () => {
+  it('281 条按 4 批全部成功：逐批持久化 meta、清理墓碑、不推进游标并清 dirty', async () => {
     const items: SyncItem[] = [];
     for (let i = 1; i <= 50; i++) {
       items.push({
@@ -172,6 +172,7 @@ describe('runPushBatches 分批推送', () => {
       JSON.stringify(tombstones)
     );
     await AsyncStorage.setItem(getConfigSyncDirtyVersionKey(account), '7');
+    await AsyncStorage.setItem(getConfigSyncSinceKey(account), '10');
 
     let callIndex = 0;
     mockRequest.mockImplementation(async (_path: string, options: { body: string }) => {
@@ -201,7 +202,7 @@ describe('runPushBatches 分批推送', () => {
       items,
       meta: {},
       versionBefore: 7,
-      cursorBefore: 0,
+      cursorBefore: 10,
     });
 
     expect(mockRequest).toHaveBeenCalledTimes(4);
@@ -224,11 +225,11 @@ describe('runPushBatches 分批推送', () => {
       JSON.parse((await AsyncStorage.getItem(getConfigSyncTombstoneKey(account))) || '[]')
     ).toEqual([]);
     expect(await AsyncStorage.getItem(getConfigSyncDirtyKey(account))).toBe('false');
-    expect(await AsyncStorage.getItem(getConfigSyncSinceKey(account))).toBe('40');
+    expect(await AsyncStorage.getItem(getConfigSyncSinceKey(account))).toBe('10');
 
     expect(result.ok).toBe(true);
     expect(result.needResync).toBe(false);
-    expect(result.cursor).toBe(40);
+    expect(result.cursor).toBe(10);
     expect(result.results).toHaveLength(281);
     expect(result.meta).toEqual(storedMeta);
   });
@@ -323,7 +324,7 @@ describe('runPushBatches 分批推送', () => {
     expect(Object.keys(storedMeta).some(k => k.includes(':y'))).toBe(false);
 
     expect(result.results).toHaveLength(80);
-    expect(result.cursor).toBe(15);
+    expect(result.cursor).toBe(0);
   });
 
   it('push 中途版本变化：停止剩余批次并置 needResync', async () => {
@@ -331,6 +332,7 @@ describe('runPushBatches 分批推送', () => {
 
     await AsyncStorage.setItem(getConfigSyncDirtyKey(account), 'true');
     await AsyncStorage.setItem(getConfigSyncDirtyVersionKey(account), '7');
+    await AsyncStorage.setItem(getConfigSyncSinceKey(account), '10');
 
     mockRequest.mockImplementation(
       async (_path: string, options: { body: string }) => {
@@ -360,15 +362,16 @@ describe('runPushBatches 分批推送', () => {
       items,
       meta: {},
       versionBefore: 7,
-      cursorBefore: 0,
+      cursorBefore: 10,
     });
 
     expect(mockRequest).toHaveBeenCalledTimes(1);
     expect(result.ok).toBe(true);
     expect(result.needResync).toBe(true);
     expect(result.results).toHaveLength(80);
+    expect(result.cursor).toBe(10);
     expect(await AsyncStorage.getItem(getConfigSyncDirtyKey(account))).toBe('true');
-    expect(await AsyncStorage.getItem(getConfigSyncSinceKey(account))).toBe('55');
+    expect(await AsyncStorage.getItem(getConfigSyncSinceKey(account))).toBe('10');
   });
 
   it('LWW 被拒条目不进入 meta，但保留在返回 results 中', async () => {
