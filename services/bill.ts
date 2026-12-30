@@ -24,6 +24,8 @@ import { mergeDailyBillPages } from '../utils/billPaging';
 export const BILL_PAGE_SIZE = 500;
 /** 翻页安全上限：防御 totalPage 异常导致无限循环（issue #17） */
 export const BILL_MAX_PAGES = 20;
+/** 第 2 页起的并发请求窗口大小（issue #54） */
+export const FETCH_PAGE_CONCURRENCY = 3;
 
 export const getBillList = async (params: BillParams, signal?: AbortSignal): Promise<BillListResponse> => {
   // TODO: Replace with actual API base URL if needed
@@ -44,19 +46,21 @@ export const getBillList = async (params: BillParams, signal?: AbortSignal): Pro
 };
 
 /**
- * 按 totalPage 循环拉取单月全部账单（issue #17）。
- * - 第 1 页请求参数与现状一致（start/end/orderBy/type_id/page/page_size）；
- * - 之后逐页请求，signal 为每页共用的 AbortController signal（新请求 abort 旧请求时全部终止）；
+ * 按 totalPage 拉取单月全部账单（issue #17 / issue #54）。
+ * - 第 1 页请求参数与现状一致（start/end/orderBy/type_id/page/page_size），不带 with_summary（后端默认 true）；
+ * - 先单独拉第 1 页以获取 totalPage 与合计；第 2 页起附加 with_summary=0，避免重复全月 SUM 聚合；
+ * - 第 2..maxPages 页按 FETCH_PAGE_CONCURRENCY 并发窗口请求，结果按页号存储后按页顺序合并；
+ * - signal 为每页共用的 AbortController signal（新请求 abort 旧请求时全部终止）；
  * - 返回 { list: 合并后的 DailyBill[], totalExpense, totalIncome, totalPage }。
  *   totalExpense/totalIncome 取第一页返回值（全量口径，跨页一致）；
- * - 中途页 code !== 200：抛错（由调用方按网络失败处理，保留缓存路径）；
+ * - 中途页 code !== 200：按页号顺序取第一个失败页抛错（并发下结果仍确定），由调用方按网络失败处理；
  * - 循环上限 BILL_MAX_PAGES，超过即停（截断优于死循环）。
  */
 export const fetchMonthBillsPaged = async (
   params: { start: string; end: string; orderBy?: string; type_id?: number; book_id?: number },
   signal?: AbortSignal
 ): Promise<{ list: DailyBill[]; totalExpense: number; totalIncome: number; totalPage: number }> => {
-  const fetchPage = async (page: number): Promise<BillListResponse> => {
+  const fetchPage = async (page: number, withSummary: boolean): Promise<BillListResponse> => {
     const queryString = new URLSearchParams({
       start: params.start,
       end: params.end,
@@ -65,6 +69,7 @@ export const fetchMonthBillsPaged = async (
       page: page.toString(),
       page_size: BILL_PAGE_SIZE.toString(),
       book_id: (params.book_id ?? 0).toString(),
+      ...(withSummary ? { with_summary: '0' } : {}),
     }).toString();
     return request(`/api/bill/list?${queryString}`, {
       method: 'GET',
@@ -73,7 +78,14 @@ export const fetchMonthBillsPaged = async (
     }) as Promise<BillListResponse>;
   };
 
-  const firstRes = await fetchPage(1);
+  if (signal?.aborted) {
+    throw new Error('REQUEST_ABORTED');
+  }
+
+  const firstRes = await fetchPage(1, false);
+  if (signal?.aborted) {
+    throw new Error('REQUEST_ABORTED');
+  }
   if (firstRes.code !== 200) {
     throw new Error(firstRes.msg || 'Failed to fetch bill list');
   }
@@ -81,16 +93,39 @@ export const fetchMonthBillsPaged = async (
   const totalExpense = firstRes.data.totalExpense;
   const totalIncome = firstRes.data.totalIncome;
   const totalPage = firstRes.data.totalPage;
-  const pages: DailyBill[][] = [firstRes.data.list ?? []];
-
   const maxPages = Math.min(totalPage > 0 ? totalPage : 1, BILL_MAX_PAGES);
-  for (let page = 2; page <= maxPages; page += 1) {
-    if (signal?.aborted) {
-      throw new Error('REQUEST_ABORTED');
+
+  // 第 2 页起并发拉取，按页号存放结果，保证后续按页顺序合并与报错
+  const pageResults: Array<BillListResponse | undefined> = new Array(maxPages + 1);
+  let nextPage = 2;
+  const worker = async () => {
+    while (nextPage <= maxPages) {
+      if (signal?.aborted) {
+        throw new Error('REQUEST_ABORTED');
+      }
+      const page = nextPage;
+      nextPage += 1;
+      const res = await fetchPage(page, true);
+      if (signal?.aborted) {
+        throw new Error('REQUEST_ABORTED');
+      }
+      pageResults[page] = res;
     }
-    const res = await fetchPage(page);
-    if (res.code !== 200) {
-      throw new Error(res.msg || `Failed to fetch bill list page ${page}`);
+  };
+
+  const workerCount = Math.min(FETCH_PAGE_CONCURRENCY, Math.max(0, maxPages - 1));
+  if (workerCount > 0) {
+    await Promise.all(Array.from({ length: workerCount }, () => worker()));
+  }
+  if (signal?.aborted) {
+    throw new Error('REQUEST_ABORTED');
+  }
+
+  const pages: DailyBill[][] = [firstRes.data.list ?? []];
+  for (let page = 2; page <= maxPages; page += 1) {
+    const res = pageResults[page];
+    if (!res || res.code !== 200) {
+      throw new Error(res?.msg || `Failed to fetch bill list page ${page}`);
     }
     pages.push(res.data?.list ?? []);
   }
