@@ -112,7 +112,8 @@ export async function deleteBudget(params: {
 
 export async function fetchBudgetProgress(
   month: string,
-  bookId: number = 0
+  bookId: number = 0,
+  signal?: AbortSignal
 ): Promise<BudgetProgressData | null> {
   try {
     const query = new URLSearchParams({
@@ -122,7 +123,7 @@ export async function fetchBudgetProgress(
     }).toString();
     const res: BudgetResponse<BudgetProgressData> = await request(
       `/api/budget/progress?${query}`,
-      { method: 'GET', raw: true }
+      { method: 'GET', raw: true, signal }
     );
     if (res?.code !== 200) return null;
     return res.data ?? null;
@@ -257,7 +258,8 @@ export async function deleteMonthlyBudget(params: {
 
 export async function fetchMonthlyProgress(
   month: string,
-  bookId: number = 0
+  bookId: number = 0,
+  signal?: AbortSignal
 ): Promise<MonthlyBudgetProgress | null> {
   try {
     const query = new URLSearchParams({
@@ -267,7 +269,7 @@ export async function fetchMonthlyProgress(
     }).toString();
     const res: BudgetResponse<MonthlyBudgetProgress> = await request(
       `/api/budget/monthly/progress?${query}`,
-      { method: 'GET', raw: true }
+      { method: 'GET', raw: true, signal }
     );
     if (res?.code !== 200) return null;
     return res.data ?? null;
@@ -280,7 +282,8 @@ export async function fetchMonthlyProgress(
 export async function fetchBudgetHistory(
   startMonth: string,
   endMonth: string,
-  bookId: number = 0
+  bookId: number = 0,
+  signal?: AbortSignal
 ): Promise<BudgetHistoryData | null> {
   try {
     const query = new URLSearchParams({
@@ -291,7 +294,7 @@ export async function fetchBudgetHistory(
     }).toString();
     const res: BudgetResponse<BudgetHistoryData> = await request(
       `/api/budget/history?${query}`,
-      { method: 'GET', raw: true }
+      { method: 'GET', raw: true, signal }
     );
     if (res?.code !== 200) return null;
     return res.data ?? null;

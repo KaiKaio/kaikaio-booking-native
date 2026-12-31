@@ -233,7 +233,8 @@ export const updateBill = async (params: UpdateBillParams): Promise<UpdateBillRe
 export const getBillStatistics = async (
   start: string,
   end: string,
-  bookId: number = 0
+  bookId: number = 0,
+  signal?: AbortSignal
 ): Promise<StatisticsResponse> => {
   const queryString = new URLSearchParams({
     start,
@@ -242,6 +243,7 @@ export const getBillStatistics = async (
   }).toString();
   return request(`/api/bill/data?${queryString}`, {
     method: 'GET',
+    signal,
   });
 };
 

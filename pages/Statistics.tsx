@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   View,
   Text,
@@ -92,6 +92,12 @@ const Statistics = () => {
   const [historyExpanded, setHistoryExpanded] = useState(false);
   const [historyLoading, setHistoryLoading] = useState(false);
   const [budgetHistory, setBudgetHistory] = useState<BudgetHistoryData | null>(null);
+  // 统计链请求序列号与在途取消器：独立于预算进度链，避免互相误 abort
+  const statsSeqRef = useRef(0);
+  const statsAbortRef = useRef<AbortController | null>(null);
+  // 预算进度链请求序列号与在途取消器
+  const budgetSeqRef = useRef(0);
+  const budgetAbortRef = useRef<AbortController | null>(null);
 
   // 拉取 streak（服务端权威，本地缓存兑底）
   const loadStreak = React.useCallback(async () => {
@@ -107,26 +113,40 @@ const Statistics = () => {
 
   // 拉取指定月份的预算进度（优先月度接口，失败回退旧接口/本地缓存，按当前账本隔离）
   const loadBudgetProgress = React.useCallback(async (month: string) => {
+    // 新请求发起时取消上一个在途预算进度请求，并用序列号保证只有最新请求能写 UI
+    budgetAbortRef.current?.abort();
+    const controller = new AbortController();
+    budgetAbortRef.current = controller;
+    const seq = ++budgetSeqRef.current;
+    const isStale = () => seq !== budgetSeqRef.current || controller.signal.aborted;
+
     const account = await getActiveAccount();
-    if (!account) return;
-    const monthly = await fetchMonthlyProgress(month, currentBookId);
+    if (!account || isStale()) return;
+    const monthly = await fetchMonthlyProgress(month, currentBookId, controller.signal);
+    // abort 会让 fetchMonthlyProgress catch 后返回 null，必须先拦截再进入回退链
+    if (isStale()) return;
     if (monthly) {
       const progress = toProgressFromMonthly(monthly);
       await saveBudgetProgressCache(account, progress, currentBookId);
+      if (isStale()) return;
       const hasBudget = !!monthly.totalBudget || monthly.categoryBudgets.length > 0;
       setBudgetProgress(hasBudget ? progress : null);
       setBudgetSource(monthly.source);
       setMonthlyTotalCarriedIn(monthly.totalBudget?.carriedIn ?? null);
       return;
     }
-    let progress = await fetchBudgetProgress(month, currentBookId);
+    let progress = await fetchBudgetProgress(month, currentBookId, controller.signal);
+    if (isStale()) return;
     if (progress) {
       await saveBudgetProgressCache(account, progress, currentBookId);
+      if (isStale()) return;
       setBudgetSource('config');
     } else {
       progress = await loadBudgetProgressCache(account, month, currentBookId);
+      if (isStale()) return;
       setBudgetSource(null);
     }
+    if (isStale()) return;
     setMonthlyTotalCarriedIn(null);
     const hasBudget =
       !!progress && (!!progress.totalBudget || progress.categoryBudgets.length > 0);
@@ -151,7 +171,15 @@ const Statistics = () => {
   }, [historyExpanded, currentMonth, loadBudgetHistory]);
 
   const fetchData = React.useCallback(async (monthToFetch: string, isRefresh = false) => {
+    // 新请求发起时取消上一个在途统计请求，并用序列号保证只有最新请求能写 UI/缓存
+    statsAbortRef.current?.abort();
+    const controller = new AbortController();
+    statsAbortRef.current = controller;
+    const seq = ++statsSeqRef.current;
+    const isStale = () => seq !== statsSeqRef.current || controller.signal.aborted;
+
     const account = await getActiveAccount();
+    if (isStale()) return;
     if (isRefresh) {
       setRefreshing(true);
     } else {
@@ -163,6 +191,7 @@ const Statistics = () => {
 
     try {
       const monthCache = account ? await loadBillMonthCache(account, monthToFetch, currentBookId) : null;
+      if (isStale()) return;
       if (monthCache && monthCache.statistics) {
         hasCache = true;
         setData(monthCache.statistics);
@@ -175,14 +204,16 @@ const Statistics = () => {
       const start = `${year}-${month}-01 00:00:00`;
       const end = `${year}-${month}-${lastDay} 23:59:59`;
 
-      const res = await getBillStatistics(start, end, currentBookId);
+      const res = await getBillStatistics(start, end, currentBookId, controller.signal);
+      if (isStale()) return;
       if (res.code === 200) {
         setData(res.data);
         finalDataState = res.data.total_data.length === 0 ? 'empty' : 'online';
-        
+
         // 缓存统计数据（按当前账本隔离）
         if (account) {
           const currentCache = await loadBillMonthCache(account, monthToFetch, currentBookId);
+          if (isStale()) return;
           await saveBillMonthCache(
             account,
             monthToFetch,
@@ -196,16 +227,23 @@ const Statistics = () => {
         finalDataState = 'error';
       }
     } catch (error) {
-      console.error('Fetch statistics failed', error);
-      if (!hasCache) {
-        finalDataState = 'error';
+      const errorMessage = error instanceof Error ? error.message : '';
+      const isAbortedError = errorMessage === 'REQUEST_TIMEOUT' && controller.signal.aborted;
+      if (!isAbortedError && !isStale()) {
+        console.error('Fetch statistics failed', error);
+        if (!hasCache) {
+          finalDataState = 'error';
+        }
       }
     } finally {
-      setDataState(finalDataState);
-      if (isRefresh) {
-        setRefreshing(false);
-      } else {
+      if (statsAbortRef.current === controller) {
+        statsAbortRef.current = null;
+      }
+      const stale = isStale();
+      if (!stale) {
+        setDataState(finalDataState);
         setLoading(false);
+        setRefreshing(false);
       }
     }
   }, [currentBookId]);
@@ -223,6 +261,14 @@ const Statistics = () => {
     loadStreak();
     loadBudgetProgress(currentMonth);
   }, [currentMonth, currentBookId, fetchData, loadStreak, loadBudgetProgress]);
+
+  // 卸载时取消统计与预算进度在途请求
+  useEffect(() => {
+    return () => {
+      statsAbortRef.current?.abort();
+      budgetAbortRef.current?.abort();
+    };
+  }, []);
 
   const handleRefresh = React.useCallback(() => {
     fetchData(currentMonth, true);

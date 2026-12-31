@@ -140,7 +140,8 @@ describe('Statistics 月度预算接入（issue #47）', () => {
 
     const renderer = await renderStatistics();
 
-    expect(mockFetchMonthlyProgress).toHaveBeenCalledWith(month, 0);
+    // #63：页面发起请求时追加 AbortSignal 作为第 3 参，契约随竞态保护扩展
+    expect(mockFetchMonthlyProgress).toHaveBeenCalledWith(month, 0, expect.any(AbortSignal));
     expect(mockFetchBudgetProgress).not.toHaveBeenCalled();
     expect(hasText(renderer, '¥500.00 / ¥1000.00')).toBe(true);
     expect(hasText(renderer, '上月结余滚入 ￥200.00')).toBe(true);
@@ -162,8 +163,9 @@ describe('Statistics 月度预算接入（issue #47）', () => {
 
     const renderer = await renderStatistics();
 
-    expect(mockFetchMonthlyProgress).toHaveBeenCalledWith(month, 0);
-    expect(mockFetchBudgetProgress).toHaveBeenCalledWith(month, 0);
+    // #63：页面发起请求时追加 AbortSignal 作为第 3 参，契约随竞态保护扩展
+    expect(mockFetchMonthlyProgress).toHaveBeenCalledWith(month, 0, expect.any(AbortSignal));
+    expect(mockFetchBudgetProgress).toHaveBeenCalledWith(month, 0, expect.any(AbortSignal));
     expect(hasText(renderer, '¥200.00 / ¥800.00')).toBe(true);
     expect(hasText(renderer, '（默认配置）')).toBe(true);
     expect(hasText(renderer, '尚未保存本月预算快照')).toBe(true);
