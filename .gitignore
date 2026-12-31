@@ -82,5 +82,9 @@ yarn-error.log
 .env.*.local
 .env.production
 
-# local build logs (2026-12-28)
+# local build logs / release artifacts (2026-12-28, extended 2026-12-31)
 build-release-*.log
+build-v*.log
+/build-*.log
+/notes-v*.md
+/kaikaio-release_v*.apk
