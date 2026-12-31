@@ -76,6 +76,7 @@ jest.mock('../services/bill', () => ({
   fetchMonthBillsPaged: jest.fn(),
   deleteBill: jest.fn(),
   updateBill: jest.fn(),
+  addBill: jest.fn(),
 }));
 
 import CategoryDetails from '../pages/CategoryDetails';
