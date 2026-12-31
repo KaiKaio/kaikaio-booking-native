@@ -129,4 +129,53 @@ describe('笔记接口（services/note，issue #57）', () => {
     mockRequest.mockResolvedValueOnce({ code: 404, msg: '记录不存在' });
     await expect(deleteNote(12)).rejects.toThrow('记录不存在');
   });
+
+  it('updateNote 传 baseVersion 时 body 带 base_version，并返回 res.data', async () => {
+    const mutationData = { id: 8, version: 4, update_time: 123 };
+    mockRequest.mockResolvedValueOnce({ code: 200, data: mutationData });
+
+    const result = await updateNote(8, 'x', 3);
+
+    expect(result).toEqual(mutationData);
+    expect(mockRequest).toHaveBeenCalledWith('/api/note/update', {
+      method: 'POST',
+      body: JSON.stringify({ id: 8, note: 'x', base_version: 3 }),
+    });
+  });
+
+  it('deleteNote 传 baseVersion 时 body 带 base_version', async () => {
+    mockRequest.mockResolvedValueOnce({ code: 200, data: { id: 12, version: 6 } });
+
+    await deleteNote(12, 5);
+
+    expect(mockRequest).toHaveBeenCalledWith('/api/note/delete', {
+      method: 'POST',
+      body: JSON.stringify({ id: 12, base_version: 5 }),
+    });
+  });
+
+  it('addNote 成功返回 res.data', async () => {
+    const data = { id: 9, version: 0, create_time: 1, update_time: 1 };
+    mockRequest.mockResolvedValueOnce({ code: 200, data });
+
+    await expect(addNote('新笔记')).resolves.toEqual(data);
+  });
+
+  it('fetchNotes 各项带 version：数字 2 保持 2，缺失或非法归为 0/undefined', async () => {
+    mockRequest.mockResolvedValueOnce({
+      code: 200,
+      data: {
+        list: [
+          { ...NOTE_1, version: 2 },
+          NOTE_2,
+          { ...NOTE_1, id: 3, version: '5' },
+        ],
+      },
+    });
+
+    const list = await fetchNotes();
+    expect(list[0].version).toBe(2);
+    expect(list[1].version ?? 0).toBe(0);
+    expect(list[2].version).toBe(5);
+  });
 });

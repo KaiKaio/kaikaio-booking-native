@@ -3,4 +3,5 @@ export interface NoteItem {
   content: string;
   create_time: number;
   update_time: number;
+  version?: number;
 }

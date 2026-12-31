@@ -1,6 +1,7 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  AppState,
   RefreshControl,
   ScrollView,
   StyleSheet,
@@ -15,59 +16,176 @@ import Icon from 'react-native-vector-icons/MaterialIcons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { theme } from '@/theme';
 import { RootStackParamList } from '../types/navigation';
-import type { NoteItem } from '../types/note';
 import ConfirmDialog, { ConfirmDialogConfig } from '../components/ConfirmDialog';
+import NoteConflictDialog from '../components/NoteConflictDialog';
 import { showToast } from '../utils/toast';
-import { addNote, deleteNote, fetchNotes, updateNote } from '../services/note';
+import { fetchNotes } from '../services/note';
+import { getActiveAccount } from '../utils/storage';
 import { formatNoteTime, getNoteErrorMessage, normalizeNoteContent } from '../utils/note';
+import {
+  buildNoteDisplayList,
+  enqueueNoteAdd,
+  enqueueNoteDelete,
+  enqueueNoteUpdate,
+  loadNoteOps,
+  loadNotesCache,
+  performNotesSync,
+  resolveNoteConflict,
+  saveNotesCache,
+} from '../utils/noteOffline';
+import type { NoteConflict, NoteDisplayItem, NoteSyncResult } from '../utils/noteOffline';
 
 const Notes = () => {
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
 
-  const [items, setItems] = useState<NoteItem[]>([]);
+  const [items, setItems] = useState<NoteDisplayItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [offline, setOffline] = useState(false);
   const [busy, setBusy] = useState(false);
 
   const [editorVisible, setEditorVisible] = useState(false);
-  const [editingNote, setEditingNote] = useState<NoteItem | null>(null);
+  const [editingNote, setEditingNote] = useState<NoteDisplayItem | null>(null);
   const [input, setInput] = useState('');
   const [confirmConfig, setConfirmConfig] = useState<ConfirmDialogConfig | null>(null);
+  const [conflictQueue, setConflictQueue] = useState<NoteConflict[]>([]);
+  const accountRef = useRef<string | null>(null);
+  const notifiedConflictRef = useRef<Set<string>>(new Set());
+  const itemsRef = useRef<NoteDisplayItem[]>([]);
 
-  // 内部消化加载异常并写入 error 状态，避免写操作成功后因刷新异常误报失败
-  const loadNotes = useCallback(async () => {
-    try {
-      const list = await fetchNotes();
-      setItems(list);
-      setError(null);
-    } catch (err) {
-      setError(getNoteErrorMessage(err, '获取笔记列表失败'));
+  const applySnapshot = useCallback(async () => {
+    const account = accountRef.current;
+    if (!account) return;
+    const [cache, ops] = await Promise.all([loadNotesCache(account), loadNoteOps(account)]);
+    const display = buildNoteDisplayList(cache, ops);
+    itemsRef.current = display;
+    setItems(display);
+    if (ops.some(op => op.status === 'pending' || op.status === 'failed')) {
+      setOffline(true);
     }
   }, []);
+
+  const mergeConflicts = useCallback((syncInfo: { conflicts: NoteConflict[] }) => {
+    const incoming = (syncInfo?.conflicts || []).filter(
+      item => !notifiedConflictRef.current.has(item.clientOpId)
+    );
+    if (incoming.length === 0) return;
+    incoming.forEach(item => notifiedConflictRef.current.add(item.clientOpId));
+    setConflictQueue(prev => {
+      const queuedIds = new Set(prev.map(item => item.clientOpId));
+      const toAdd = incoming.filter(item => !queuedIds.has(item.clientOpId));
+      return toAdd.length > 0 ? [...prev, ...toAdd] : prev;
+    });
+  }, []);
+
+  // 加载本地快照 -> 自动补同步队列 -> 拉取服务端列表并落缓存；网络失败有本地数据时回退缓存
+  const loadNotesData = useCallback(
+    async (isMounted: () => boolean = () => true) => {
+      const account = await getActiveAccount();
+      if (!isMounted()) return;
+      accountRef.current = account;
+
+      if (account) {
+        await applySnapshot();
+        if (!isMounted()) return;
+        try {
+          const syncInfo = await performNotesSync(account);
+          if (!isMounted()) return;
+          mergeConflicts(syncInfo);
+        } catch {
+          // 同步异常不阻断后续网络拉取
+        }
+      }
+
+      try {
+        const list = await fetchNotes();
+        if (!isMounted()) return;
+        setOffline(false);
+        setError(null);
+        if (account) {
+          await saveNotesCache(account, list);
+          if (!isMounted()) return;
+          await applySnapshot();
+        } else {
+          itemsRef.current = list;
+          setItems(list);
+        }
+      } catch (err) {
+        if (!isMounted()) return;
+        const currentAccount = accountRef.current;
+        if (currentAccount) {
+          const [cache, ops] = await Promise.all([
+            loadNotesCache(currentAccount),
+            loadNoteOps(currentAccount),
+          ]);
+          if (!isMounted()) return;
+          const display = buildNoteDisplayList(cache, ops);
+          const hasLocalData = cache.length > 0 || ops.length > 0;
+          if (hasLocalData) {
+            itemsRef.current = display;
+            setItems(display);
+            setOffline(true);
+            setError(null);
+            return;
+          }
+        } else if (itemsRef.current.length > 0) {
+          setOffline(true);
+          setError(null);
+          return;
+        }
+        setOffline(false);
+        setError(getNoteErrorMessage(err, '获取笔记列表失败'));
+      }
+    },
+    [applySnapshot, mergeConflicts]
+  );
 
   useEffect(() => {
     let mounted = true;
     setLoading(true);
-    (async () => {
-      await loadNotes();
-      if (mounted) setLoading(false);
-    })();
+    loadNotesData(() => mounted)
+      .catch(() => undefined)
+      .finally(() => {
+        if (mounted) setLoading(false);
+      });
     return () => {
       mounted = false;
     };
-  }, [loadNotes]);
+  }, [loadNotesData]);
+
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', nextState => {
+      if (nextState === 'active') {
+        const account = accountRef.current;
+        if (!account) return;
+        performNotesSync(account)
+          .then(syncInfo => {
+            mergeConflicts(syncInfo);
+            return applySnapshot();
+          })
+          .catch(() => undefined);
+      }
+    });
+    return () => subscription.remove();
+  }, [applySnapshot, mergeConflicts]);
 
   const retryLoad = async () => {
     setLoading(true);
-    await loadNotes();
-    setLoading(false);
+    try {
+      await loadNotesData();
+    } finally {
+      setLoading(false);
+    }
   };
 
   const onRefresh = async () => {
     setRefreshing(true);
-    await loadNotes();
-    setRefreshing(false);
+    try {
+      await loadNotesData();
+    } finally {
+      setRefreshing(false);
+    }
   };
 
   const closeEditor = () => {
@@ -83,7 +201,7 @@ const Notes = () => {
     setEditorVisible(true);
   };
 
-  const openEditEditor = (note: NoteItem) => {
+  const openEditEditor = (note: NoteDisplayItem) => {
     if (busy) return;
     setEditingNote(note);
     setInput(note.content);
@@ -93,51 +211,124 @@ const Notes = () => {
   const handleSave = async () => {
     const content = normalizeNoteContent(input);
     if (!content || busy) return;
-
-    if (editingNote) {
-      // 内容未变化时直接关闭编辑面板，不请求后端
-      if (content === editingNote.content) {
-        closeEditor();
-        return;
-      }
-      setBusy(true);
-      try {
-        await updateNote(editingNote.id, content);
-        closeEditor();
-        await loadNotes();
-        showToast('已保存');
-      } catch (err) {
-        // 失败不清空输入、不关闭编辑面板
-        showToast(getNoteErrorMessage(err, '保存失败，请重试'));
-      } finally {
-        setBusy(false);
-      }
+    const account = accountRef.current;
+    if (!account) {
+      showToast('未登录，请先登录');
       return;
     }
 
+    let enqueued = false;
     setBusy(true);
     try {
-      await addNote(content);
+      if (editingNote) {
+        if (content === editingNote.content) {
+          closeEditor();
+          return;
+        }
+        const targetEntityId = editingNote.localId ?? String(editingNote.id);
+        if (editingNote.localId) {
+          await enqueueNoteUpdate(account, { entityId: editingNote.localId, content });
+        } else {
+          await enqueueNoteUpdate(account, {
+            entityId: targetEntityId,
+            noteId: editingNote.id,
+            content,
+            baseVersion: editingNote.version ?? 0,
+          });
+        }
+        enqueued = true;
+
+        const syncInfo = await performNotesSync(account);
+        mergeConflicts(syncInfo);
+        const remaining = (await loadNoteOps(account)).filter(
+          op => op.entityId === targetEntityId
+        );
+        const hasConflict =
+          remaining.some(op => op.status === 'conflict') ||
+          syncInfo.conflicts.some(item => item.entityId === targetEntityId);
+
+        if (!hasConflict) {
+          if (editingNote.localId) {
+            if (syncInfo.syncedAdd.includes(editingNote.localId) || remaining.length === 0) {
+              showToast('已保存');
+            } else {
+              showToast('修改失败，已留在本地，稍后自动同步');
+            }
+          } else if (
+            syncInfo.syncedUpdate.includes(editingNote.id) ||
+            remaining.length === 0
+          ) {
+            showToast('已保存');
+          } else {
+            showToast('修改失败，已留在本地，稍后自动同步');
+          }
+        }
+      } else {
+        const addOp = await enqueueNoteAdd(account, content);
+        enqueued = true;
+        const syncInfo: NoteSyncResult = await performNotesSync(account);
+        mergeConflicts(syncInfo);
+        const remaining = await loadNoteOps(account);
+        const stillQueued = remaining.some(op => op.clientOpId === addOp.clientOpId);
+        if (syncInfo.syncedAdd.includes(addOp.entityId) || !stillQueued) {
+          showToast('已添加');
+        } else {
+          showToast('已保存到本地，稍后自动同步');
+        }
+      }
+
       closeEditor();
-      await loadNotes();
-      showToast('已添加');
+      await applySnapshot();
     } catch (err) {
-      showToast(getNoteErrorMessage(err, '添加失败，请重试'));
+      showToast(
+        getNoteErrorMessage(err, editingNote ? '保存失败，请重试' : '添加失败，请重试')
+      );
+      if (enqueued) {
+        closeEditor();
+      }
     } finally {
       setBusy(false);
     }
   };
 
-  const performDelete = async (note: NoteItem) => {
+  const performDelete = async (note: NoteDisplayItem) => {
     if (busy) return;
+    const account = accountRef.current;
+    if (!account) {
+      showToast('未登录，请先登录');
+      return;
+    }
+
     setBusy(true);
     try {
-      await deleteNote(note.id);
-      if (editingNote?.id === note.id) {
+      const localOnly = !!note.localId;
+      const targetEntityId = note.localId ?? String(note.id);
+      if (localOnly) {
+        await enqueueNoteDelete(account, { entityId: note.localId! });
+      } else {
+        await enqueueNoteDelete(account, {
+          entityId: targetEntityId,
+          noteId: note.id,
+          baseVersion: note.version ?? 0,
+        });
+      }
+
+      if (editingNote?.id === note.id && editingNote?.localId === note.localId) {
         closeEditor();
       }
-      await loadNotes();
-      showToast('已删除');
+      await applySnapshot();
+
+      const syncInfo = await performNotesSync(account);
+      mergeConflicts(syncInfo);
+      const hasConflict =
+        syncInfo.conflicts.some(item => item.entityId === targetEntityId);
+
+      if (localOnly || syncInfo.syncedDelete.includes(note.id)) {
+        showToast('已删除');
+      } else if (!hasConflict) {
+        showToast('已删除，稍后自动同步');
+      }
+      await applySnapshot();
     } catch (err) {
       showToast(getNoteErrorMessage(err, '删除失败，请重试'));
     } finally {
@@ -145,7 +336,7 @@ const Notes = () => {
     }
   };
 
-  const handleDeletePress = (note: NoteItem) => {
+  const handleDeletePress = (note: NoteDisplayItem) => {
     setConfirmConfig({
       title: '删除笔记',
       message: '确定删除这条笔记吗？删除后无法恢复。',
@@ -159,10 +350,49 @@ const Notes = () => {
     });
   };
 
+  const handleConflictUseServer = async () => {
+    const target = conflictQueue[0];
+    const account = accountRef.current;
+    if (!target || !account) return;
+
+    await resolveNoteConflict(account, target.clientOpId, 'server');
+    notifiedConflictRef.current.delete(target.clientOpId);
+    setConflictQueue(prev => prev.filter(item => item.clientOpId !== target.clientOpId));
+    showToast('已使用服务端版本');
+    await applySnapshot();
+    try {
+      const list = await fetchNotes();
+      await saveNotesCache(account, list);
+    } catch {
+      // 网络失败时保留本地已恢复的服务端冲突快照
+    }
+    await applySnapshot();
+  };
+
+  const handleConflictOverride = async () => {
+    const target = conflictQueue[0];
+    const account = accountRef.current;
+    if (!target || !account) return;
+
+    notifiedConflictRef.current.delete(target.clientOpId);
+    setConflictQueue(prev => prev.filter(item => item.clientOpId !== target.clientOpId));
+    await resolveNoteConflict(account, target.clientOpId, 'override');
+    const syncInfo = await performNotesSync(account);
+    mergeConflicts(syncInfo);
+    await applySnapshot();
+  };
+
+  const currentConflict = conflictQueue[0];
   const canSubmit = normalizeNoteContent(input).length > 0;
 
-  const renderNoteCard = (note: NoteItem) => (
-    <View key={note.id} style={styles.noteCard}>
+  const getSyncStatusLabel = (status: NonNullable<NoteDisplayItem['syncStatus']>) => {
+    if (status === 'pending') return '待同步';
+    if (status === 'failed') return '同步失败';
+    return '冲突待处理';
+  };
+
+  const renderNoteCard = (note: NoteDisplayItem) => (
+    <View key={note.localId ?? String(note.id)} style={styles.noteCard}>
       <TouchableOpacity
         onPress={() => openEditEditor(note)}
         disabled={busy}
@@ -173,6 +403,9 @@ const Notes = () => {
         </Text>
         <Text style={styles.noteTime}>{`创建时间：${formatNoteTime(note.create_time)}`}</Text>
         <Text style={styles.noteTime}>{`更新时间：${formatNoteTime(note.update_time)}`}</Text>
+        {note.syncStatus ? (
+          <Text style={styles.noteTime}>{getSyncStatusLabel(note.syncStatus)}</Text>
+        ) : null}
       </TouchableOpacity>
       <View style={styles.cardFooter}>
         <Text style={styles.editHint}>点击笔记可编辑</Text>
@@ -180,7 +413,7 @@ const Notes = () => {
           style={[styles.deleteButton, busy && styles.disabled]}
           onPress={() => handleDeletePress(note)}
           disabled={busy}
-          accessibilityLabel={`删除笔记-${note.id}`}
+          accessibilityLabel={`删除笔记-${note.localId ?? note.id}`}
           hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
         >
           <Icon name="delete-outline" size={20} color={theme.colors.status.error} />
@@ -216,6 +449,12 @@ const Notes = () => {
           />
         }
       >
+        {offline && (
+          <View style={styles.offlineBanner}>
+            <Text style={styles.offlineBannerText}>当前离线，展示缓存笔记</Text>
+          </View>
+        )}
+
         <TouchableOpacity
           style={[styles.addButton, busy && styles.disabled]}
           onPress={openAddEditor}
@@ -289,6 +528,17 @@ const Notes = () => {
           onRequestClose={() => setConfirmConfig(null)}
         />
       )}
+
+      {currentConflict && (
+        <NoteConflictDialog
+          visible
+          actionLabel={currentConflict.op === 'delete' ? '删除笔记' : '修改笔记'}
+          localContent={currentConflict.localContent}
+          current={currentConflict.current}
+          onUseServer={handleConflictUseServer}
+          onOverride={handleConflictOverride}
+        />
+      )}
     </SafeAreaView>
   );
 };
@@ -326,6 +576,18 @@ const styles = StyleSheet.create({
   contentContainer: {
     padding: 16,
     paddingBottom: 40,
+  },
+  offlineBanner: {
+    backgroundColor: '#FFF4E5',
+    alignItems: 'center',
+    paddingVertical: 8,
+    borderRadius: 8,
+    marginBottom: 12,
+  },
+  offlineBannerText: {
+    color: '#8A4B00',
+    fontSize: 12,
+    fontWeight: '600',
   },
   addButton: {
     flexDirection: 'row',

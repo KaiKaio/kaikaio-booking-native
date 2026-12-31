@@ -29,6 +29,12 @@ const PENDING_BILLS_USER_PREFIX = 'pending_bills_user';
 export const OFFLINE_OPS_USER_PREFIX = 'offline_ops_user';
 export const getOfflineOpsKey = (account: string) => `${OFFLINE_OPS_USER_PREFIX}:${account}`;
 
+// 用户隔离的笔记缓存与离线操作队列 key 前缀
+export const NOTES_CACHE_USER_PREFIX = 'notes_cache_user';
+export const NOTES_OPS_USER_PREFIX = 'notes_ops_user';
+export const getNotesCacheKey = (account: string) => `${NOTES_CACHE_USER_PREFIX}:${account}`;
+export const getNotesOpsKey = (account: string) => `${NOTES_OPS_USER_PREFIX}:${account}`;
+
 export const getBillMonthCacheKey = (month: string) => `${BILL_MONTH_CACHE_PREFIX}${month}`;
 
 // bookId=0 保持原 key 格式，兼容默认账本历史缓存；非默认账本按 bookId 隔离
@@ -253,6 +259,7 @@ export async function clearUserLocalData() {
       key.startsWith('config_sync_dirty_user:') ||
       key.startsWith('config_sync_dirty_ver_user:') ||
       key.startsWith('offline_ops_user:') ||
+      key.startsWith('notes_cache_user:') ||
       key.startsWith('current_book_user:')
   );
 
