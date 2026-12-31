@@ -12,9 +12,10 @@ import {
   updatePendingBillStatus,
   getPendingBills,
 } from '../utils/pendingBillQueue';
-import { getPendingDeletes } from '../utils/offlineOpLog';
+import { getPendingDeletes, getPendingUpdates } from '../utils/offlineOpLog';
+import type { OfflineOpLogPayload } from '../utils/offlineOpLog';
 import { traceAsync, startManualSpan, reportFirstScreen } from '../utils/perfTracing';
-import { computeSummaryFromGroups, mergePendingBillsIntoGroups } from '../utils/listSummary';
+import { computeSummaryFromGroups, mergePendingBillsIntoGroups, mergePendingUpdatesIntoGroups } from '../utils/listSummary';
 import {
   buildFlatRows,
   formatBillDate,
@@ -152,6 +153,7 @@ export const useBillListData = (
     let hasCache = false;
     let pendingBills: SubItem[] = [];
     let pendingDeletes: Set<number> = new Set();
+    let pendingUpdates: { billId: number; payload: OfflineOpLogPayload }[] = [];
     let finalDataState: DataState = 'online';
     let nextData: DailyBillGroup[] = [];
 
@@ -165,11 +167,13 @@ export const useBillListData = (
           return pendingBookId === bookId;
         });
         const deletes = account ? await getPendingDeletes(account) : new Set<number>();
+        const updates = account ? await getPendingUpdates(account) : [];
         const cached = account ? await loadBillMonthCache(account, currentDate, bookId) : null;
-        return { pending, pendingDeletes: deletes, cached };
+        return { pending, pendingDeletes: deletes, pendingUpdates: updates, cached };
       });
       pendingBills = cacheRead.pending;
       pendingDeletes = cacheRead.pendingDeletes;
+      pendingUpdates = cacheRead.pendingUpdates;
       const cachedMonth = cacheRead.cached;
 
       if (cachedMonth) {
@@ -177,7 +181,14 @@ export const useBillListData = (
 
         const transformedCached = transformDailyBills(cachedMonth.list, getCategoryIcon);
         const filteredCached = applyTypeAndOrder(transformedCached, orderBy, selectedTypeId);
-        nextData = mergePendingBills(filteredCached, pendingBills, pendingDeletes);
+        nextData = mergePendingUpdatesIntoGroups(
+          mergePendingBills(filteredCached, pendingBills, pendingDeletes),
+          pendingUpdates,
+          currentDate,
+          selectedTypeId,
+          formatBillDate,
+          getCategoryIcon
+        );
         finalDataState = nextData.length === 0 ? 'empty' : 'offline-cached';
       }
 
@@ -200,7 +211,14 @@ export const useBillListData = (
       // fetchMonthBillsPaged 在任一页非 200 时抛错（走下方 catch 保留缓存回退路径），返回即成功
       const transformedData = transformDailyBills(res.list, getCategoryIcon);
       const filteredData = applyTypeAndOrder(transformedData, orderBy, selectedTypeId);
-      const mergedData = mergePendingBills(filteredData, pendingBills, pendingDeletes);
+      const mergedData = mergePendingUpdatesIntoGroups(
+        mergePendingBills(filteredData, pendingBills, pendingDeletes),
+        pendingUpdates,
+        currentDate,
+        selectedTypeId,
+        formatBillDate,
+        getCategoryIcon
+      );
 
       nextData = mergedData;
       finalDataState = mergedData.length === 0 ? 'empty' : 'online';

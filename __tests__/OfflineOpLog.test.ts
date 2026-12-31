@@ -7,6 +7,7 @@ import {
   enqueueUpdateOp,
   getPendingDeletes,
   getPendingOps,
+  getPendingUpdates,
   isCancelled,
   isCancelledAddTombstone,
   isDeleteIdempotentSuccess,
@@ -983,5 +984,64 @@ describe('OfflineOpLog: #58 乐观锁 409 冲突', () => {
     );
     expect(res.syncedUpdate).toContain(7);
     expect(await getPendingOps(account)).toEqual([]);
+  });
+});
+
+describe('OfflineOpLog: getPendingUpdates', () => {
+  beforeEach(async () => {
+    await AsyncStorage.clear();
+  });
+
+  it('返回 update op 的 billId 与归一后的 payload（pay_type/amount 字符串转 number）', async () => {
+    const account = 'pending_updates_normalize';
+    await enqueueUpdateOp(account, {
+      entityId: '21',
+      payload: { amount: 88, pay_type: 1, remark: '午饭', billId: 21 },
+    });
+    // 模拟历史持久化中 pay_type/amount 为字符串的数据
+    const rawOps = await loadOfflineOps(account);
+    rawOps[0].payload = { ...rawOps[0].payload, amount: '66', pay_type: '2' } as unknown as OfflineOp['payload'];
+    await saveOfflineOps(account, rawOps);
+
+    const updates = await getPendingUpdates(account);
+    expect(updates).toHaveLength(1);
+    expect(updates[0].billId).toBe(21);
+    expect(updates[0].payload.amount).toBe(66);
+    expect(updates[0].payload.pay_type).toBe(2);
+    expect(updates[0].payload.remark).toBe('午饭');
+  });
+
+  it('无 update op 或仅有 delete op 时返回 []', async () => {
+    const account = 'pending_updates_empty';
+    expect(await getPendingUpdates(account)).toEqual([]);
+
+    await enqueueDeleteOp(account, { entityId: '30', billId: 30 });
+    expect(await getPendingUpdates(account)).toEqual([]);
+  });
+
+  it('entityId 非数字且无有效 billId 的 update 被过滤', async () => {
+    const account = 'pending_updates_bad_entity';
+    await saveOfflineOps(account, [
+      makeUpdateOp({ entityId: 'local_abc', payload: { amount: 5 } }),
+      makeUpdateOp({ clientOpId: 'op_ok', entityId: '32', payload: { amount: 7 }, createdAt: 20 }),
+    ]);
+
+    const updates = await getPendingUpdates(account);
+    expect(updates).toHaveLength(1);
+    expect(updates[0].billId).toBe(32);
+  });
+
+  it('同 billId 多条 update 保留 createdAt 最大者，结果按 createdAt 升序', async () => {
+    const account = 'pending_updates_dedup';
+    await saveOfflineOps(account, [
+      makeUpdateOp({ clientOpId: 'op_new', entityId: '40', payload: { amount: 40, billId: 40 }, createdAt: 300 }),
+      makeUpdateOp({ clientOpId: 'op_other', entityId: '41', payload: { amount: 10, billId: 41 }, createdAt: 100 }),
+      makeUpdateOp({ clientOpId: 'op_old', entityId: '40_old', payload: { amount: 12, billId: 40 }, createdAt: 200 }),
+    ]);
+
+    const updates = await getPendingUpdates(account);
+    expect(updates).toHaveLength(2);
+    expect(updates.map(u => u.billId)).toEqual([41, 40]);
+    expect(updates[1].payload.amount).toBe(40);
   });
 });

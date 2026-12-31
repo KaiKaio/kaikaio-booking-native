@@ -620,6 +620,38 @@ export function getPendingDeletes(account: string): Promise<Set<number>> {
   });
 }
 
+export interface PendingUpdateView {
+  billId: number;
+  payload: OfflineOpLogPayload;
+}
+
+export function getPendingUpdates(account: string): Promise<PendingUpdateView[]> {
+  return enqueueQueued(async () => {
+    try {
+      const ops = await readRawOfflineOps(account);
+      const byBillId = new Map<number, OfflineOp>();
+      ops.forEach(op => {
+        if (op.op !== 'update') return;
+        const billId = op.payload?.billId ?? Number(op.entityId);
+        if (!Number.isFinite(billId) || billId <= 0) return;
+        const existing = byBillId.get(billId);
+        if (!existing || (op.createdAt ?? 0) >= (existing.createdAt ?? 0)) {
+          byBillId.set(billId, op);
+        }
+      });
+      return Array.from(byBillId.values())
+        .sort((a, b) => (a.createdAt ?? 0) - (b.createdAt ?? 0))
+        .map(op => ({
+          billId: op.payload?.billId ?? Number(op.entityId),
+          payload: normalizeOfflineBillPayload(op.payload ?? {}),
+        }));
+    } catch (error) {
+      console.error('Failed to get pending updates', error);
+      return [];
+    }
+  });
+}
+
 export function isCancelled(account: string, localId: string): Promise<boolean> {
   return enqueueQueued(async () => {
     try {
