@@ -21,9 +21,9 @@ import {
   getBillList,
   getBillStatistics,
   getMonthList,
-  loadBillMonthCache,
+  loadBillListCache,
   moveBillToBook,
-  saveBillMonthCache,
+  saveBillListCache,
 } from '../services/bill';
 import {
   deleteBudget,
@@ -210,11 +210,11 @@ describe('预算接口与缓存按 book_id 隔离（issue #28）', () => {
 
   it('账单月缓存与预算进度缓存按 book_id 隔离，默认账本保留旧 key 格式', async () => {
     await AsyncStorage.clear();
-    await saveBillMonthCache('alice', '2026-12', [], { totalExpense: 0, totalIncome: 0 }, 3);
-    expect(await loadBillMonthCache('alice', '2026-12', 0)).toBeNull();
-    expect(await loadBillMonthCache('alice', '2026-12', 3)).not.toBeNull();
+    await saveBillListCache('alice', '2026-12', [], { totalExpense: 0, totalIncome: 0 }, 3);
+    expect(await loadBillListCache('alice', '2026-12', 0)).toBeNull();
+    expect(await loadBillListCache('alice', '2026-12', 3)).not.toBeNull();
 
-    await saveBillMonthCache('alice', '2026-12', [], { totalExpense: 0, totalIncome: 0 });
+    await saveBillListCache('alice', '2026-12', [], { totalExpense: 0, totalIncome: 0 });
     expect(await AsyncStorage.getItem('bills_month_cache_alice:2026-12')).not.toBeNull();
     expect(await AsyncStorage.getItem('bills_month_cache_alice:3:2026-12')).not.toBeNull();
 

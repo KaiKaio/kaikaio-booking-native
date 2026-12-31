@@ -18,7 +18,11 @@ import {
   TrashListResponse,
   TrashListResponseData,
 } from '../types/bill';
-import { getBillMonthCacheKeyForAccount, pruneAccountBillMonthCaches } from '@/utils/storage';
+import {
+  getBillMonthCacheKeyForAccount,
+  getBillStatsCacheKeyForAccount,
+  pruneAccountBillMonthCaches,
+} from '@/utils/storage';
 import { isSamePageContent, mergeDailyBillPages, sumBillAmounts } from '../utils/billPaging';
 
 /** 单页大小（issue #17：原写死 1000 且无翻页） */
@@ -201,29 +205,101 @@ export interface BillMonthCacheData {
     totalIncome: number;
   };
   list: DailyBill[];
-  statistics?: StatisticsResponseData;
   updatedAt: number;
 }
 
-// 保存月度账单到缓存中
-export const saveBillMonthCache = async (
+type LegacyBillMonthCacheData = BillMonthCacheData & {
+  statistics?: StatisticsResponseData;
+};
+
+// 仅迁移路径使用：读取拆 key 前的旧整对象缓存（可能包含 statistics）
+const loadBillMonthCacheLegacy = async (
+  account: string,
+  month: string,
+  bookId: number = 0
+): Promise<LegacyBillMonthCacheData | null> => {
+  if (!account) return null;
+
+  const raw = await AsyncStorage.getItem(getBillMonthCacheKeyForAccount(account, month, bookId));
+  if (!raw) return null;
+
+  try {
+    const parsed = JSON.parse(raw) as LegacyBillMonthCacheData;
+    if (!parsed?.month || !Array.isArray(parsed?.list)) {
+      return null;
+    }
+    return parsed;
+  } catch (error) {
+    console.error('Failed to parse month cache', error);
+    return null;
+  }
+};
+
+export const saveBillStatisticsCache = async (
+  account: string,
+  month: string,
+  statistics: StatisticsResponseData,
+  bookId: number = 0
+) => {
+  if (!account) return;
+  await AsyncStorage.setItem(
+    getBillStatsCacheKeyForAccount(account, month, bookId),
+    JSON.stringify({ month, statistics, updatedAt: Date.now() })
+  );
+};
+
+export const loadBillStatisticsCache = async (
+  account: string,
+  month: string,
+  bookId: number = 0
+): Promise<StatisticsResponseData | null> => {
+  if (!account) return null;
+  const raw = await AsyncStorage.getItem(getBillStatsCacheKeyForAccount(account, month, bookId));
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as { month?: string; statistics?: StatisticsResponseData };
+    if (!parsed?.statistics) return null;
+    return parsed.statistics;
+  } catch (error) {
+    console.error('Failed to parse statistics cache', error);
+    return null;
+  }
+};
+
+const migrateLegacyMonthStatistics = async (
+  account: string,
+  month: string,
+  bookId: number
+) => {
+  try {
+    const legacy = await loadBillMonthCacheLegacy(account, month, bookId);
+    if (legacy?.statistics) {
+      const cacheKey = getBillMonthCacheKeyForAccount(account, month, bookId);
+      const legacyRaw = await AsyncStorage.getItem(cacheKey);
+      if (legacyRaw) {
+        const rest = { ...legacy, statistics: undefined };
+        await AsyncStorage.setItem(cacheKey, JSON.stringify(rest));
+        await saveBillStatisticsCache(account, month, legacy.statistics, bookId);
+      }
+    }
+  } catch (error) {
+    console.error('Failed to migrate legacy month cache statistics', error);
+  }
+};
+
+// 保存月度账单列表缓存（不含统计；旧 key 若带 statistics 先迁移到统计 key，再写纯列表）
+export const saveBillListCache = async (
   account: string,
   month: string,
   list: DailyBill[],
   summary: { totalExpense: number; totalIncome: number },
-  bookId: number = 0,
-  statistics?: StatisticsResponseData
+  bookId: number = 0
 ) => {
   if (!account) return;
 
-  const cacheData: BillMonthCacheData = {
-    month,
-    summary,
-    list,
-    statistics,
-    updatedAt: Date.now(),
-  };
+  await migrateLegacyMonthStatistics(account, month, bookId);
 
+  const cacheData: BillMonthCacheData = { month, summary, list, updatedAt: Date.now() };
   const cacheKey = getBillMonthCacheKeyForAccount(account, month, bookId);
   await AsyncStorage.setItem(cacheKey, JSON.stringify(cacheData));
 
@@ -234,7 +310,7 @@ export const saveBillMonthCache = async (
   }
 };
 
-export const loadBillMonthCache = async (
+export const loadBillListCache = async (
   account: string,
   month: string,
   bookId: number = 0

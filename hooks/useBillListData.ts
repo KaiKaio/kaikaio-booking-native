@@ -3,8 +3,8 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import type { BillRow, DailyBillGroup, SubItem } from '../components/BillGroupItem';
 import {
   fetchMonthBillsPaged,
-  loadBillMonthCache,
-  saveBillMonthCache,
+  loadBillListCache,
+  saveBillListCache,
 } from '../services/bill';
 import type { DailyBill } from '../types/bill';
 import { getActiveAccount } from '../utils/storage';
@@ -68,7 +68,7 @@ export const useBillListData = (
     const sameKey = pending && pending.account === account && pending.month === month && pending.bookId === targetBookId;
     if (pendingCacheWriteRef.current && !sameKey) {
       if (cacheWriteTimerRef.current) clearTimeout(cacheWriteTimerRef.current);
-      saveBillMonthCache(pendingCacheWriteRef.current.account, pendingCacheWriteRef.current.month, pendingCacheWriteRef.current.list, pendingCacheWriteRef.current.summary, pendingCacheWriteRef.current.bookId)
+      saveBillListCache(pendingCacheWriteRef.current.account, pendingCacheWriteRef.current.month, pendingCacheWriteRef.current.list, pendingCacheWriteRef.current.summary, pendingCacheWriteRef.current.bookId)
         .catch(e => console.error('Failed to save month cache', e));
     }
     pendingCacheWriteRef.current = { account, month, bookId: targetBookId, list, summary: monthSummary };
@@ -77,7 +77,7 @@ export const useBillListData = (
       cacheWriteTimerRef.current = null;
       const p = pendingCacheWriteRef.current;
       pendingCacheWriteRef.current = null;
-      if (p) saveBillMonthCache(p.account, p.month, p.list, p.summary, p.bookId).catch(e => console.error('Failed to save month cache', e));
+      if (p) saveBillListCache(p.account, p.month, p.list, p.summary, p.bookId).catch(e => console.error('Failed to save month cache', e));
     }, 1500);
   }, []);
 
@@ -88,7 +88,7 @@ export const useBillListData = (
     }
     const p = pendingCacheWriteRef.current;
     pendingCacheWriteRef.current = null;
-    if (p) saveBillMonthCache(p.account, p.month, p.list, p.summary, p.bookId).catch(e => console.error('Failed to save month cache', e));
+    if (p) saveBillListCache(p.account, p.month, p.list, p.summary, p.bookId).catch(e => console.error('Failed to save month cache', e));
   }, []);
 
   const [orderBy, setOrderBy] = useState<'ASC' | 'DESC'>('DESC');
@@ -168,7 +168,7 @@ export const useBillListData = (
         });
         const deletes = account ? await getPendingDeletes(account) : new Set<number>();
         const updates = account ? await getPendingUpdates(account) : [];
-        const cached = account ? await loadBillMonthCache(account, currentDate, bookId) : null;
+        const cached = account ? await loadBillListCache(account, currentDate, bookId) : null;
         return { pending, pendingDeletes: deletes, pendingUpdates: updates, cached };
       });
       pendingBills = cacheRead.pending;

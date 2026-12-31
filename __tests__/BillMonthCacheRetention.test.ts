@@ -1,6 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import request from '../request';
-import { loadBillMonthCache, saveBillMonthCache } from '../services/bill';
+import { loadBillListCache, saveBillListCache } from '../services/bill';
 import { deleteBook } from '../services/books';
 import {
   ACTIVE_ACCOUNT_STORAGE_KEY,
@@ -78,7 +78,7 @@ const save = (
   account: string,
   month: string,
   bookId: number = 0
-) => saveBillMonthCache(account, month, sampleList, sampleSummary, bookId);
+) => saveBillListCache(account, month, sampleList, sampleSummary, bookId);
 
 const accountCacheKeys = async (account: string) =>
   (await AsyncStorage.getAllKeys())
@@ -108,8 +108,8 @@ describe('BillMonthCacheRetention', () => {
     expect(
       await AsyncStorage.getItem(getBillMonthCacheKeyForAccount('alice', '2025-01'))
     ).toBeNull();
-    expect(await loadBillMonthCache('alice', '2025-01')).toBeNull();
-    expect(await loadBillMonthCache('alice', '2026-01')).not.toBeNull();
+    expect(await loadBillListCache('alice', '2025-01')).toBeNull();
+    expect(await loadBillListCache('alice', '2026-01')).not.toBeNull();
   });
 
   it('本次写入受保护：旧月份本次写入不被淘汰，下次写入再淘汰', async () => {
@@ -119,15 +119,15 @@ describe('BillMonthCacheRetention', () => {
     expect(await accountCacheKeys('alice')).toHaveLength(12);
 
     await save('alice', '2024-05');
-    expect(await loadBillMonthCache('alice', '2024-05')).not.toBeNull();
+    expect(await loadBillListCache('alice', '2024-05')).not.toBeNull();
     expect(await accountCacheKeys('alice')).toHaveLength(12);
-    expect(await loadBillMonthCache('alice', '2025-01')).toBeNull();
-    expect(await loadBillMonthCache('alice', '2025-02')).not.toBeNull();
+    expect(await loadBillListCache('alice', '2025-01')).toBeNull();
+    expect(await loadBillListCache('alice', '2025-02')).not.toBeNull();
 
     await save('alice', '2026-01');
-    expect(await loadBillMonthCache('alice', '2024-05')).toBeNull();
+    expect(await loadBillListCache('alice', '2024-05')).toBeNull();
     expect(await accountCacheKeys('alice')).toHaveLength(12);
-    expect(await loadBillMonthCache('alice', '2025-02')).not.toBeNull();
+    expect(await loadBillListCache('alice', '2025-02')).not.toBeNull();
   });
 
   it('同账号不同账本互不挤占', async () => {
@@ -159,7 +159,7 @@ describe('BillMonthCacheRetention', () => {
         .map(month => getBillMonthCacheKeyForAccount('alice', month, 3))
         .sort()
     );
-    expect(await loadBillMonthCache('alice', '2025-01', 3)).toBeNull();
+    expect(await loadBillListCache('alice', '2025-01', 3)).toBeNull();
   });
 
   it('不同账号互不影响', async () => {
@@ -176,12 +176,12 @@ describe('BillMonthCacheRetention', () => {
         .map(month => getBillMonthCacheKeyForAccount('alice', month))
         .sort()
     );
-    expect(await loadBillMonthCache('alice', '2025-01')).not.toBeNull();
+    expect(await loadBillListCache('alice', '2025-01')).not.toBeNull();
 
     const bobKeys = await accountCacheKeys('bob');
     expect(bobKeys).toHaveLength(12);
-    expect(await loadBillMonthCache('bob', '2025-01')).toBeNull();
-    expect(await loadBillMonthCache('bob', '2026-01')).not.toBeNull();
+    expect(await loadBillListCache('bob', '2025-01')).toBeNull();
+    expect(await loadBillListCache('bob', '2026-01')).not.toBeNull();
   });
 
   it('clearBookBillMonthCaches 只清理指定账号指定账本', async () => {

@@ -17,6 +17,7 @@ export const getAutoBillNotificationKey = (account: string) =>
   `${AUTO_BILL_NOTIFICATION_PREFIX}:${account}`;
 
 export const BILL_MONTH_CACHE_PREFIX = 'bills_month_cache_';
+export const BILL_STATS_CACHE_PREFIX = 'bills_stats_cache_';
 export const BILL_MONTH_CACHE_MAX_MONTHS_PER_BOOK = 12;
 const LEGACY_BILL_CACHE_PREFIX = 'bills_cache_';
 const LEGACY_BILL_META_PREFIX = 'bills_meta_';
@@ -40,13 +41,23 @@ export const getBillMonthCacheKeyForAccount = (
     ? `${BILL_MONTH_CACHE_PREFIX}${account}:${bookId}:${month}`
     : `${BILL_MONTH_CACHE_PREFIX}${account}:${month}`;
 
+// 统计缓存 key：与列表缓存（getBillMonthCacheKeyForAccount）完全独立，互不覆盖
+export const getBillStatsCacheKeyForAccount = (
+  account: string,
+  month: string,
+  bookId: number = 0
+) =>
+  bookId > 0
+    ? `${BILL_STATS_CACHE_PREFIX}${account}:${bookId}:${month}`
+    : `${BILL_STATS_CACHE_PREFIX}${account}:${month}`;
+
 /**
  * 清除所有用户的月度账单缓存（包含遗留全局 key 与新账号 key）
  */
 export async function clearAllUserBillMonthCaches(): Promise<void> {
   const allKeys = await AsyncStorage.getAllKeys();
   const monthCacheKeys = allKeys.filter(key =>
-    key.startsWith(BILL_MONTH_CACHE_PREFIX)
+    key.startsWith(BILL_MONTH_CACHE_PREFIX) || key.startsWith(BILL_STATS_CACHE_PREFIX)
   );
   if (monthCacheKeys.length > 0) {
     await AsyncStorage.multiRemove(monthCacheKeys);
@@ -129,8 +140,11 @@ export async function clearBookBillMonthCaches(
   if (!account || bookId <= 0) return;
 
   const prefix = `${BILL_MONTH_CACHE_PREFIX}${account}:${bookId}:`;
+  const statsPrefix = `${BILL_STATS_CACHE_PREFIX}${account}:${bookId}:`;
   const allKeys = await AsyncStorage.getAllKeys();
-  const keysToRemove = allKeys.filter(key => key.startsWith(prefix));
+  const keysToRemove = allKeys.filter(key =>
+    key.startsWith(prefix) || key.startsWith(statsPrefix)
+  );
   if (keysToRemove.length > 0) {
     await AsyncStorage.multiRemove(keysToRemove);
   }

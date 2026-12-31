@@ -9,7 +9,7 @@ import {
   TouchableOpacity,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { getBillStatistics, loadBillMonthCache, saveBillMonthCache } from '../services/bill';
+import { getBillStatistics, loadBillStatisticsCache, saveBillStatisticsCache } from '../services/bill';
 import { StatisticsResponseData } from '../types/bill';
 import Composition from '../components/Composition';
 import MonthSelector from '../components/MonthSelector';
@@ -190,12 +190,12 @@ const Statistics = () => {
     let finalDataState: 'online' | 'offline-cached' | 'empty' | 'error' = 'online';
 
     try {
-      const monthCache = account ? await loadBillMonthCache(account, monthToFetch, currentBookId) : null;
+      const cachedStats = account ? await loadBillStatisticsCache(account, monthToFetch, currentBookId) : null;
       if (isStale()) return;
-      if (monthCache && monthCache.statistics) {
+      if (cachedStats) {
         hasCache = true;
-        setData(monthCache.statistics);
-        finalDataState = monthCache.statistics.total_data.length === 0 ? 'empty' : 'offline-cached';
+        setData(cachedStats);
+        finalDataState = cachedStats.total_data.length === 0 ? 'empty' : 'offline-cached';
       }
 
       // monthToFetch 格式为 YYYY-MM
@@ -212,16 +212,7 @@ const Statistics = () => {
 
         // 缓存统计数据（按当前账本隔离）
         if (account) {
-          const currentCache = await loadBillMonthCache(account, monthToFetch, currentBookId);
-          if (isStale()) return;
-          await saveBillMonthCache(
-            account,
-            monthToFetch,
-            currentCache?.list || [],
-            currentCache?.summary || { totalExpense: 0, totalIncome: 0 },
-            currentBookId,
-            res.data
-          );
+          await saveBillStatisticsCache(account, monthToFetch, res.data, currentBookId);
         }
       } else if (!hasCache) {
         finalDataState = 'error';

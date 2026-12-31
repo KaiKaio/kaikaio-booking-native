@@ -1,12 +1,18 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { loadBillMonthCache, saveBillMonthCache } from '../services/bill';
+import {
+  loadBillListCache,
+  loadBillStatisticsCache,
+  saveBillListCache,
+  saveBillStatisticsCache,
+} from '../services/bill';
 import {
   clearAllUserBillMonthCaches,
   clearUserCategoriesCache,
   getBillMonthCacheKeyForAccount,
+  getBillStatsCacheKeyForAccount,
   getCategoriesCacheKey,
 } from '../utils/storage';
-import type { DailyBill } from '../types/bill';
+import type { DailyBill, StatisticsResponseData } from '../types/bill';
 
 jest.mock('@react-native-async-storage/async-storage', () => {
   const store = new Map<string, string>();
@@ -53,19 +59,25 @@ const sampleList: DailyBill[] = [
 
 const sampleSummary = { totalExpense: 12.5, totalIncome: 0 };
 
+const sampleStats: StatisticsResponseData = {
+  total_expense: '0',
+  total_income: '0',
+  total_data: [],
+};
+
 describe('BillMonthCacheIsolation', () => {
   beforeEach(async () => {
     await AsyncStorage.clear();
   });
 
   it('账号隔离：alice 写入后 bob 读不到', async () => {
-    await saveBillMonthCache('alice', '2026-12', sampleList, sampleSummary);
-    expect(await loadBillMonthCache('bob', '2026-12')).toBeNull();
+    await saveBillListCache('alice', '2026-12', sampleList, sampleSummary);
+    expect(await loadBillListCache('bob', '2026-12')).toBeNull();
   });
 
   it('同账号同月份 round-trip 数据一致', async () => {
-    await saveBillMonthCache('alice', '2026-12', sampleList, sampleSummary);
-    const cached = await loadBillMonthCache('alice', '2026-12');
+    await saveBillListCache('alice', '2026-12', sampleList, sampleSummary);
+    const cached = await loadBillListCache('alice', '2026-12');
     expect(cached).not.toBeNull();
     expect(cached?.month).toBe('2026-12');
     expect(cached?.summary).toEqual(sampleSummary);
@@ -73,8 +85,8 @@ describe('BillMonthCacheIsolation', () => {
   });
 
   it('clearAllUserBillMonthCaches 清除所有账号与遗留全局 key', async () => {
-    await saveBillMonthCache('alice', '2026-12', sampleList, sampleSummary);
-    await saveBillMonthCache('bob', '2026-12', sampleList, sampleSummary);
+    await saveBillListCache('alice', '2026-12', sampleList, sampleSummary);
+    await saveBillListCache('bob', '2026-12', sampleList, sampleSummary);
     await AsyncStorage.setItem(
       'bills_month_cache_2026-12',
       JSON.stringify({ month: '2026-12', list: [] })
@@ -82,15 +94,39 @@ describe('BillMonthCacheIsolation', () => {
 
     await clearAllUserBillMonthCaches();
 
-    expect(await loadBillMonthCache('alice', '2026-12')).toBeNull();
-    expect(await loadBillMonthCache('bob', '2026-12')).toBeNull();
+    expect(await loadBillListCache('alice', '2026-12')).toBeNull();
+    expect(await loadBillListCache('bob', '2026-12')).toBeNull();
     expect(await AsyncStorage.getItem('bills_month_cache_2026-12')).toBeNull();
   });
 
   it('account 为空时 save 不写入、load 返回 null', async () => {
-    await saveBillMonthCache('', '2026-12', sampleList, sampleSummary);
+    await saveBillListCache('', '2026-12', sampleList, sampleSummary);
     expect(await AsyncStorage.getAllKeys()).toEqual([]);
-    expect(await loadBillMonthCache('', '2026-12')).toBeNull();
+    expect(await loadBillListCache('', '2026-12')).toBeNull();
+  });
+
+  it('统计缓存独立 key 不污染列表缓存，clearAllUserBillMonthCaches 同时清除统计 key', async () => {
+    await saveBillStatisticsCache('alice', '2026-12', sampleStats);
+    expect(await loadBillListCache('alice', '2026-12')).toBeNull();
+    expect(
+      await AsyncStorage.getItem(getBillStatsCacheKeyForAccount('alice', '2026-12'))
+    ).not.toBeNull();
+
+    await saveBillListCache('alice', '2026-12', sampleList, sampleSummary);
+    const cached = await loadBillListCache('alice', '2026-12');
+    expect(cached?.list).toEqual(sampleList);
+    expect(cached).not.toBeNull();
+    if (cached) {
+      expect('statistics' in cached).toBe(false);
+    }
+    expect(await loadBillStatisticsCache('alice', '2026-12')).toEqual(sampleStats);
+
+    await clearAllUserBillMonthCaches();
+    expect(await loadBillListCache('alice', '2026-12')).toBeNull();
+    expect(await loadBillStatisticsCache('alice', '2026-12')).toBeNull();
+    expect(
+      await AsyncStorage.getItem(getBillStatsCacheKeyForAccount('alice', '2026-12'))
+    ).toBeNull();
   });
 
   it('账号缓存 key 格式保持 bills_month_cache_ 前缀以兼容前缀过滤清理', () => {

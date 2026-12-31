@@ -26,8 +26,8 @@ jest.mock('../utils/storage', () => ({
 
 jest.mock('../services/bill', () => ({
   getBillStatistics: jest.fn(),
-  loadBillMonthCache: jest.fn(),
-  saveBillMonthCache: jest.fn(),
+  loadBillStatisticsCache: jest.fn(),
+  saveBillStatisticsCache: jest.fn(),
 }));
 
 jest.mock('../services/bookkeepingStreak', () => ({
@@ -60,7 +60,7 @@ jest.mock('../services/budgets', () => ({
 }));
 
 import Statistics from '../pages/Statistics';
-import { getBillStatistics, loadBillMonthCache, saveBillMonthCache } from '../services/bill';
+import { getBillStatistics, loadBillStatisticsCache, saveBillStatisticsCache } from '../services/bill';
 import {
   fetchBudgetProgress,
   fetchBudgetHistory,
@@ -75,8 +75,8 @@ const mockFetchBudgetHistory = fetchBudgetHistory as jest.Mock;
 const mockLoadBudgetProgressCache = loadBudgetProgressCache as jest.Mock;
 const mockSaveBudgetProgressCache = saveBudgetProgressCache as jest.Mock;
 const mockGetBillStatistics = getBillStatistics as jest.Mock;
-const mockLoadBillMonthCache = loadBillMonthCache as jest.Mock;
-const mockSaveBillMonthCache = saveBillMonthCache as jest.Mock;
+const mockLoadBillStatisticsCache = loadBillStatisticsCache as jest.Mock;
+const mockSaveBillStatisticsCache = saveBillStatisticsCache as jest.Mock;
 
 const currentMonthStr = () => {
   const now = new Date();
@@ -142,8 +142,8 @@ describe('Statistics 切月请求竞态保护（issue #63）', () => {
     });
     mockFetchMonthlyProgress.mockReset();
     mockFetchMonthlyProgress.mockResolvedValue(null);
-    mockLoadBillMonthCache.mockResolvedValue(null);
-    mockSaveBillMonthCache.mockResolvedValue(undefined);
+    mockLoadBillStatisticsCache.mockResolvedValue(null);
+    mockSaveBillStatisticsCache.mockResolvedValue(undefined);
     mockFetchBudgetProgress.mockResolvedValue(null);
     mockLoadBudgetProgressCache.mockResolvedValue(null);
     mockSaveBudgetProgressCache.mockResolvedValue(undefined);
