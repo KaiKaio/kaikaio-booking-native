@@ -42,3 +42,38 @@ export const mergeDailyBillPages = (pages: DailyBill[][]): DailyBill[] => {
     bills: Array.from(billsByDate.get(date)!.values()),
   }));
 };
+
+/** 收集一页列表的账单 id 集合（issue #64 快照校验） */
+export const collectPageBillIds = (list: DailyBill[] | undefined | null): Set<number> => {
+  const ids = new Set<number>();
+  (list ?? []).forEach(group => {
+    (group?.bills ?? []).forEach(bill => ids.add(bill.id));
+  });
+  return ids;
+};
+
+/** 两个页 1 列表的账单 id 集合是否相同（顺序无关，issue #64） */
+export const isSamePageContent = (
+  a: DailyBill[] | undefined | null,
+  b: DailyBill[] | undefined | null
+): boolean => {
+  const sa = collectPageBillIds(a);
+  const sb = collectPageBillIds(b);
+  if (sa.size !== sb.size) return false;
+  for (const id of sa) if (!sb.has(id)) return false;
+  return true;
+};
+
+/** 页 1/列表的支出/收入金额合计（issue #64：与第 1 页 summary 对账） */
+export const sumBillAmounts = (
+  list: DailyBill[] | undefined | null
+): { expense: number; income: number } => {
+  const totals = { expense: 0, income: 0 };
+  (list ?? []).forEach(group => {
+    (group?.bills ?? []).forEach(bill => {
+      if (bill.pay_type === 1) totals.expense += bill.amount;
+      else if (bill.pay_type === 2) totals.income += bill.amount;
+    });
+  });
+  return totals;
+};

@@ -19,7 +19,7 @@ import {
   TrashListResponseData,
 } from '../types/bill';
 import { getBillMonthCacheKeyForAccount, pruneAccountBillMonthCaches } from '@/utils/storage';
-import { mergeDailyBillPages } from '../utils/billPaging';
+import { isSamePageContent, mergeDailyBillPages, sumBillAmounts } from '../utils/billPaging';
 
 /** 单页大小（issue #17：原写死 1000 且无翻页） */
 export const BILL_PAGE_SIZE = 500;
@@ -27,6 +27,10 @@ export const BILL_PAGE_SIZE = 500;
 export const BILL_MAX_PAGES = 20;
 /** 第 2 页起的并发请求窗口大小（issue #54） */
 export const FETCH_PAGE_CONCURRENCY = 3;
+/** 快照校验整轮重拉上限（issue #64） */
+export const BILL_SNAPSHOT_MAX_ATTEMPTS = 3;
+/** 金额对账容差（1 分钱，issue #64） */
+const SNAPSHOT_SUM_TOLERANCE = 0.01;
 
 export const getBillList = async (params: BillParams, signal?: AbortSignal): Promise<BillListResponse> => {
   // TODO: Replace with actual API base URL if needed
@@ -47,13 +51,17 @@ export const getBillList = async (params: BillParams, signal?: AbortSignal): Pro
 };
 
 /**
- * 按 totalPage 拉取单月全部账单（issue #17 / issue #54）。
+ * 按 totalPage 拉取单月全部账单（issue #17 / issue #54 / issue #64）。
  * - 第 1 页请求参数与现状一致（start/end/orderBy/type_id/page/page_size），不带 with_summary（后端默认 true）；
  * - 先单独拉第 1 页以获取 totalPage 与合计；第 2 页起附加 with_summary=0，避免重复全月 SUM 聚合；
  * - 第 2..maxPages 页按 FETCH_PAGE_CONCURRENCY 并发窗口请求，结果按页号存储后按页顺序合并；
+ * - 快照校验（issue #64）：totalPage > 1 时在并发拉页结束后再取一次第 1 页快照（pre/post），
+ *   校验 totalPage 相同、页 1 账单 id 集合相同（整月未被 BILL_MAX_PAGES 截断时再校验金额合计与 summary 一致）；
+ *   不一致则丢弃本轮整轮重拉，最多 BILL_SNAPSHOT_MAX_ATTEMPTS 轮，耗尽后返回最后一轮结果（尽力而为，不抛错）；
+ * - 单页月（totalPage <= 1）不追加任何额外请求；
  * - signal 为每页共用的 AbortController signal（新请求 abort 旧请求时全部终止）；
  * - 返回 { list: 合并后的 DailyBill[], totalExpense, totalIncome, totalPage }。
- *   totalExpense/totalIncome 取第一页返回值（全量口径，跨页一致）；
+ *   有 post 快照时页 1 与合计取 post（最新口径），否则取 pre；
  * - 中途页 code !== 200：按页号顺序取第一个失败页抛错（并发下结果仍确定），由调用方按网络失败处理；
  * - 循环上限 BILL_MAX_PAGES，超过即停（截断优于死循环）。
  */
@@ -79,63 +87,110 @@ export const fetchMonthBillsPaged = async (
     }) as Promise<BillListResponse>;
   };
 
-  if (signal?.aborted) {
-    throw new Error('REQUEST_ABORTED');
-  }
-
-  const firstRes = await fetchPage(1, false);
-  if (signal?.aborted) {
-    throw new Error('REQUEST_ABORTED');
-  }
-  if (firstRes.code !== 200) {
-    throw new Error(firstRes.msg || 'Failed to fetch bill list');
-  }
-
-  const totalExpense = firstRes.data.totalExpense;
-  const totalIncome = firstRes.data.totalIncome;
-  const totalPage = firstRes.data.totalPage;
-  const maxPages = Math.min(totalPage > 0 ? totalPage : 1, BILL_MAX_PAGES);
-
-  // 第 2 页起并发拉取，按页号存放结果，保证后续按页顺序合并与报错
-  const pageResults: Array<BillListResponse | undefined> = new Array(maxPages + 1);
-  let nextPage = 2;
-  const worker = async () => {
-    while (nextPage <= maxPages) {
-      if (signal?.aborted) {
-        throw new Error('REQUEST_ABORTED');
-      }
-      const page = nextPage;
-      nextPage += 1;
-      const res = await fetchPage(page, true);
-      if (signal?.aborted) {
-        throw new Error('REQUEST_ABORTED');
-      }
-      pageResults[page] = res;
+  const fetchRound = async (): Promise<{ pre: BillListResponse; pages2N: DailyBill[][] }> => {
+    if (signal?.aborted) {
+      throw new Error('REQUEST_ABORTED');
     }
+
+    const pre = await fetchPage(1, false);
+    if (signal?.aborted) {
+      throw new Error('REQUEST_ABORTED');
+    }
+    if (pre.code !== 200) {
+      throw new Error(pre.msg || 'Failed to fetch bill list');
+    }
+
+    const totalPage = pre.data.totalPage;
+    const maxPages = Math.min(totalPage > 0 ? totalPage : 1, BILL_MAX_PAGES);
+
+    // 第 2 页起并发拉取，按页号存放结果，保证后续按页顺序合并与报错
+    const pageResults: Array<BillListResponse | undefined> = new Array(maxPages + 1);
+    let nextPage = 2;
+    const worker = async () => {
+      while (nextPage <= maxPages) {
+        if (signal?.aborted) {
+          throw new Error('REQUEST_ABORTED');
+        }
+        const page = nextPage;
+        nextPage += 1;
+        const res = await fetchPage(page, true);
+        if (signal?.aborted) {
+          throw new Error('REQUEST_ABORTED');
+        }
+        pageResults[page] = res;
+      }
+    };
+
+    const workerCount = Math.min(FETCH_PAGE_CONCURRENCY, Math.max(0, maxPages - 1));
+    if (workerCount > 0) {
+      await Promise.all(Array.from({ length: workerCount }, () => worker()));
+    }
+    if (signal?.aborted) {
+      throw new Error('REQUEST_ABORTED');
+    }
+
+    const pages2N: DailyBill[][] = [];
+    for (let page = 2; page <= maxPages; page += 1) {
+      const res = pageResults[page];
+      if (!res || res.code !== 200) {
+        throw new Error(res?.msg || `Failed to fetch bill list page ${page}`);
+      }
+      pages2N.push(res.data?.list ?? []);
+    }
+
+    return { pre, pages2N };
   };
 
-  const workerCount = Math.min(FETCH_PAGE_CONCURRENCY, Math.max(0, maxPages - 1));
-  if (workerCount > 0) {
-    await Promise.all(Array.from({ length: workerCount }, () => worker()));
-  }
-  if (signal?.aborted) {
-    throw new Error('REQUEST_ABORTED');
-  }
+  const isSummaryConsistent = (pages2N: DailyBill[][], post: BillListResponse): boolean => {
+    const totals = sumBillAmounts([...(post.data.list ?? []), ...pages2N.flat()]);
+    return (
+      Math.abs(totals.expense - post.data.totalExpense) <= SNAPSHOT_SUM_TOLERANCE &&
+      Math.abs(totals.income - post.data.totalIncome) <= SNAPSHOT_SUM_TOLERANCE
+    );
+  };
 
-  const pages: DailyBill[][] = [firstRes.data.list ?? []];
-  for (let page = 2; page <= maxPages; page += 1) {
-    const res = pageResults[page];
-    if (!res || res.code !== 200) {
-      throw new Error(res?.msg || `Failed to fetch bill list page ${page}`);
+  let lastRound: { pre: BillListResponse; pages2N: DailyBill[][] } | null = null;
+  let lastSnapshot: BillListResponse | null = null;
+
+  for (let attempt = 1; attempt <= BILL_SNAPSHOT_MAX_ATTEMPTS; attempt += 1) {
+    const round = await fetchRound();
+    const maxPages = Math.min(round.pre.data.totalPage > 0 ? round.pre.data.totalPage : 1, BILL_MAX_PAGES);
+
+    let snapshot: BillListResponse | null = null;
+    if (maxPages > 1) {
+      if (signal?.aborted) {
+        throw new Error('REQUEST_ABORTED');
+      }
+      snapshot = await fetchPage(1, false);
+      if (signal?.aborted) {
+        throw new Error('REQUEST_ABORTED');
+      }
+      if (snapshot.code !== 200) {
+        throw new Error(snapshot.msg || 'Failed to fetch bill list');
+      }
     }
-    pages.push(res.data?.list ?? []);
+
+    lastRound = round;
+    lastSnapshot = snapshot;
+
+    const isStable =
+      snapshot === null ||
+      (round.pre.data.totalPage === snapshot.data.totalPage &&
+        isSamePageContent(round.pre.data.list, snapshot.data.list) &&
+        (round.pre.data.totalPage > BILL_MAX_PAGES || isSummaryConsistent(round.pages2N, snapshot)));
+
+    if (isStable || attempt === BILL_SNAPSHOT_MAX_ATTEMPTS) {
+      break;
+    }
   }
 
+  const finalRound = lastRound!;
+  const page1Source = lastSnapshot ?? finalRound.pre;
   return {
-    list: mergeDailyBillPages(pages),
-    totalExpense,
-    totalIncome,
-    totalPage,
+    list: mergeDailyBillPages([page1Source.data.list ?? [], ...finalRound.pages2N]),
+    totalExpense: page1Source.data.totalExpense,
+    totalIncome: page1Source.data.totalIncome,
+    totalPage: page1Source.data.totalPage,
   };
 };
 

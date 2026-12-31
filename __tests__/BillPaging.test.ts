@@ -1,4 +1,10 @@
-import { flattenDailyBills, mergeDailyBillPages } from '../utils/billPaging';
+import {
+  collectPageBillIds,
+  flattenDailyBills,
+  isSamePageContent,
+  mergeDailyBillPages,
+  sumBillAmounts,
+} from '../utils/billPaging';
 import type { BillDetail, DailyBill } from '../types/bill';
 
 const makeBill = (id: number, overrides: Partial<BillDetail> = {}): BillDetail => ({
@@ -125,6 +131,71 @@ describe('billPaging', () => {
 
     it('pages 为空数组返回 []', () => {
       expect(mergeDailyBillPages([])).toEqual([]);
+    });
+  });
+
+  describe('collectPageBillIds', () => {
+    it('多分组合并出 id 集合', () => {
+      const groups: DailyBill[] = [
+        { date: '2026-12-01', bills: [makeBill(1), makeBill(2)] },
+        { date: '2026-12-02', bills: [makeBill(3)] },
+      ];
+
+      expect(collectPageBillIds(groups)).toEqual(new Set([1, 2, 3]));
+    });
+
+    it('空数组/undefined 返回空集合', () => {
+      expect(collectPageBillIds([])).toEqual(new Set());
+      expect(collectPageBillIds(undefined)).toEqual(new Set());
+    });
+  });
+
+  describe('isSamePageContent', () => {
+    it('id 集合相同（顺序不同）返回 true', () => {
+      const a: DailyBill[] = [
+        { date: '2026-12-01', bills: [makeBill(1), makeBill(2)] },
+        { date: '2026-12-02', bills: [makeBill(3)] },
+      ];
+      const b: DailyBill[] = [
+        { date: '2026-12-02', bills: [makeBill(3), makeBill(1)] },
+        { date: '2026-12-01', bills: [makeBill(2)] },
+      ];
+
+      expect(isSamePageContent(a, b)).toBe(true);
+    });
+
+    it('id 集合不同返回 false', () => {
+      const a: DailyBill[] = [{ date: '2026-12-01', bills: [makeBill(1), makeBill(2)] }];
+      const b: DailyBill[] = [{ date: '2026-12-01', bills: [makeBill(1), makeBill(3)] }];
+
+      expect(isSamePageContent(a, b)).toBe(false);
+      expect(isSamePageContent(a, [{ date: '2026-12-01', bills: [makeBill(1)] }])).toBe(false);
+    });
+  });
+
+  describe('sumBillAmounts', () => {
+    it('按 pay_type 分支出/收入求和，非 1/2 不计', () => {
+      const groups: DailyBill[] = [
+        {
+          date: '2026-12-01',
+          bills: [
+            makeBill(1, { pay_type: 1, amount: 10.5 }),
+            makeBill(2, { pay_type: 2, amount: 20 }),
+            makeBill(3, { pay_type: 3, amount: 999 }),
+          ],
+        },
+        {
+          date: '2026-12-02',
+          bills: [makeBill(4, { pay_type: 1, amount: 4.5 })],
+        },
+      ];
+
+      expect(sumBillAmounts(groups)).toEqual({ expense: 15, income: 20 });
+    });
+
+    it('空列表返回 { expense: 0, income: 0 }', () => {
+      expect(sumBillAmounts([])).toEqual({ expense: 0, income: 0 });
+      expect(sumBillAmounts(undefined)).toEqual({ expense: 0, income: 0 });
     });
   });
 });
